@@ -1,0 +1,391 @@
+from datetime import datetime, timezone
+from typing import Any, Literal, Optional
+from uuid import uuid4
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid4().hex[:12]}"
+
+
+InputType = Literal["idea", "novel"]
+LoraScope = Literal["character", "style"]
+LoraStatus = Literal["ready", "missing"]
+WorkflowKind = Literal["txt2img", "inpaint"]
+PageTemplateId = Literal["single", "two-vertical", "three-top-wide", "four-grid", "five-mixed", "six-grid"]
+CompositionTextKind = Literal["dialogue", "thought", "narration", "sfx"]
+CompositionWritingMode = Literal["horizontal", "vertical"]
+CompositionCropMode = Literal["cover", "contain"]
+StoryboardRefinementScope = Literal["page", "panel"]
+StoryboardRefinementStatus = Literal["draft", "accepted", "abandoned"]
+StoryboardSuggestionKind = Literal["can_keep", "can_split", "visual_risk", "dialogue_density", "pacing", "simplification"]
+
+
+class LLMConfig(BaseModel):
+    base_url: str = Field(..., min_length=1)
+    model: str = Field(..., min_length=1)
+    api_key: Optional[str] = None
+
+    @field_validator("base_url")
+    @classmethod
+    def strip_base_url(cls, value: str) -> str:
+        return value.strip().rstrip("/")
+
+
+class ModelTestResponse(BaseModel):
+    ok: bool
+    message: str
+    model: str
+
+
+class Character(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("char"))
+    name: str
+    aliases: list[str] = Field(default_factory=list)
+    role: str = ""
+    description: str = ""
+
+
+class ComfyUIConfig(BaseModel):
+    base_url: str = Field(..., min_length=1)
+    reachable: bool = False
+    last_checked_at: Optional[str] = None
+    device_summary: Optional[str] = None
+    error_message: Optional[str] = None
+
+    @field_validator("base_url")
+    @classmethod
+    def strip_base_url(cls, value: str) -> str:
+        return value.strip().rstrip("/")
+
+
+class ModelPreset(BaseModel):
+    id: str
+    name: str
+    base_model: str
+    prompt_style: Literal["tags", "natural_language"]
+    positive_prefix: str
+    negative_prompt: str
+    sampler_candidates: list[str] = Field(default_factory=list)
+    steps_range: list[int] = Field(default_factory=lambda: [28, 40])
+    cfg_range: list[float] = Field(default_factory=lambda: [3.5, 5.5])
+    size_presets: list[str] = Field(default_factory=list)
+
+
+class LoraAsset(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("lora"))
+    display_name: str
+    file_path: str
+    scope: LoraScope
+    trigger_words: list[str] = Field(default_factory=list)
+    weight_model: float = Field(default=0.8, ge=-2.0, le=2.0)
+    weight_clip: float = Field(default=0.8, ge=-2.0, le=2.0)
+    notes: str = ""
+    status: LoraStatus = "ready"
+    created_at: str = Field(default_factory=now_iso)
+    updated_at: str = Field(default_factory=now_iso)
+
+
+class LoraAssetCreate(BaseModel):
+    display_name: str = Field(..., min_length=1)
+    file_path: str = Field(..., min_length=1)
+    scope: LoraScope
+    trigger_words: list[str] = Field(default_factory=list)
+    weight_model: float = Field(default=0.8, ge=-2.0, le=2.0)
+    weight_clip: float = Field(default=0.8, ge=-2.0, le=2.0)
+    notes: str = ""
+
+
+class LoraAssetUpdate(BaseModel):
+    display_name: Optional[str] = None
+    file_path: Optional[str] = None
+    scope: Optional[LoraScope] = None
+    trigger_words: Optional[list[str]] = None
+    weight_model: Optional[float] = Field(default=None, ge=-2.0, le=2.0)
+    weight_clip: Optional[float] = Field(default=None, ge=-2.0, le=2.0)
+    notes: Optional[str] = None
+
+
+class LoraBinding(BaseModel):
+    asset_id: str
+    trigger_words: list[str] = Field(default_factory=list)
+    weight_model: float = Field(default=0.8, ge=-2.0, le=2.0)
+    weight_clip: float = Field(default=0.8, ge=-2.0, le=2.0)
+
+
+class CharacterLoraBinding(BaseModel):
+    character_id: str
+    lora: LoraBinding
+
+
+class ProjectLoraBindings(BaseModel):
+    model_preset_id: Optional[str] = None
+    character_loras: list[CharacterLoraBinding] = Field(default_factory=list)
+    style_loras: list[LoraBinding] = Field(default_factory=list)
+
+
+class WorkflowMapping(BaseModel):
+    field: str
+    node_id: str
+    input_name: str
+    required: bool = True
+
+
+class WorkflowTemplate(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("workflow"))
+    name: str
+    kind: WorkflowKind
+    workflow_json: dict[str, Any]
+    mappings: list[WorkflowMapping] = Field(default_factory=list)
+    is_usable: bool = False
+    missing_fields: list[str] = Field(default_factory=list)
+    created_at: str = Field(default_factory=now_iso)
+    updated_at: str = Field(default_factory=now_iso)
+
+
+class WorkflowTemplateCreate(BaseModel):
+    name: str = Field(..., min_length=1)
+    kind: WorkflowKind
+    workflow_json: dict[str, Any]
+    mappings: list[WorkflowMapping] = Field(default_factory=list)
+
+
+class WorkflowTemplateUpdate(BaseModel):
+    name: Optional[str] = None
+    kind: Optional[WorkflowKind] = None
+    workflow_json: Optional[dict[str, Any]] = None
+    mappings: Optional[list[WorkflowMapping]] = None
+
+
+class Panel(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("panel"))
+    index: int = Field(..., ge=1)
+    beat: str
+    characters: list[str] = Field(default_factory=list)
+    visual_brief: str
+    dialogue_draft: str = ""
+    selected_candidate_id: Optional[str] = None
+
+
+class Page(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("page"))
+    index: int = Field(..., ge=1)
+    summary: str
+    panels: list[Panel] = Field(default_factory=list, min_length=1)
+
+
+class Project(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("project"))
+    title: str
+    summary: str
+    source_input_type: InputType
+    source_text: str
+    characters: list[Character] = Field(default_factory=list)
+    pages: list[Page] = Field(..., min_length=15, max_length=30)
+    asset_bindings: ProjectLoraBindings = Field(default_factory=ProjectLoraBindings)
+    active_snapshot_id: Optional[str] = None
+    created_at: str = Field(default_factory=now_iso)
+    updated_at: str = Field(default_factory=now_iso)
+
+
+class ProjectSummary(BaseModel):
+    id: str
+    title: str
+    summary: str
+    page_count: int
+    character_count: int
+    updated_at: str
+
+
+class TailTarget(BaseModel):
+    slot_id: str
+    x: float = Field(..., ge=0.0, le=1.0)
+    y: float = Field(..., ge=0.0, le=1.0)
+
+
+class PanelSlot(BaseModel):
+    slot_id: str
+    panel_id: Optional[str] = None
+    x: float = Field(..., ge=0.0, le=1.0)
+    y: float = Field(..., ge=0.0, le=1.0)
+    width: float = Field(..., gt=0.0, le=1.0)
+    height: float = Field(..., gt=0.0, le=1.0)
+    crop_mode: CompositionCropMode = "cover"
+    order: int = Field(..., ge=1)
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> "PanelSlot":
+        if self.x + self.width > 1.000001 or self.y + self.height > 1.000001:
+            raise ValueError("槽位坐标和尺寸必须位于页面范围内。")
+        return self
+
+
+class TextObject(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("text"))
+    kind: CompositionTextKind
+    text: str = ""
+    writing_mode: CompositionWritingMode = "vertical"
+    x: float = Field(..., ge=0.0, le=1.0)
+    y: float = Field(..., ge=0.0, le=1.0)
+    width: float = Field(..., gt=0.0, le=1.0)
+    height: float = Field(..., gt=0.0, le=1.0)
+    font_size: int = Field(default=32, ge=8, le=96)
+    z_index: int = Field(default=10, ge=0, le=1000)
+    style_preset: str = Field(default="dialogue", min_length=1)
+    tail_target: Optional[TailTarget] = None
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> "TextObject":
+        if self.x + self.width > 1.000001 or self.y + self.height > 1.000001:
+            raise ValueError("文字对象坐标和尺寸必须位于页面范围内。")
+        return self
+
+
+class PageCompositionState(BaseModel):
+    project_id: str
+    page_id: str
+    page_width: int = Field(default=1200, ge=1)
+    page_height: int = Field(default=1800, ge=1)
+    template_id: PageTemplateId
+    reading_direction: Literal["rtl"] = "rtl"
+    slots: list[PanelSlot] = Field(default_factory=list)
+    text_objects: list[TextObject] = Field(default_factory=list)
+    updated_at: str = Field(default_factory=now_iso)
+
+
+class PlanningRequest(BaseModel):
+    input_type: InputType
+    source_text: str = Field(..., min_length=1)
+    target_pages: int = Field(default=15, ge=15, le=30)
+
+
+class RegenerateRequest(BaseModel):
+    target_pages: Optional[int] = Field(default=None, ge=15, le=30)
+
+
+class PlanningSnapshot(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("snapshot"))
+    project_id: str
+    model: str
+    input_type: InputType
+    source_text: str
+    status: Literal["accepted", "failed"] = "accepted"
+    validation_status: str = "ok"
+    project: Project
+    created_at: str = Field(default_factory=now_iso)
+
+
+class StoryboardSuggestion(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("suggestion"))
+    kind: StoryboardSuggestionKind
+    message: str
+    panel_index: Optional[int] = Field(default=None, ge=1)
+    alternative_summary: str = ""
+
+
+class StoryboardRefinement(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("refinement"))
+    project_id: str
+    page_id: str
+    source_panel_id: Optional[str] = None
+    scope: StoryboardRefinementScope
+    status: StoryboardRefinementStatus = "draft"
+    source_summary: str = ""
+    candidate_panels: list[Panel] = Field(default_factory=list, min_length=1)
+    suggestions: list[StoryboardSuggestion] = Field(default_factory=list)
+    created_at: str = Field(default_factory=now_iso)
+    updated_at: str = Field(default_factory=now_iso)
+
+
+class StoryboardRefinementUpdate(BaseModel):
+    candidate_panels: list[Panel] = Field(..., min_length=1)
+
+
+class StoryboardRefinementActionResponse(BaseModel):
+    refinement: StoryboardRefinement
+    project: Optional[Project] = None
+
+
+class PromptSnapshot(BaseModel):
+    visual_brief: str
+    positive_prompt: str
+    negative_prompt: str
+    model_preset_id: str
+    character_triggers: list[str] = Field(default_factory=list)
+    style_triggers: list[str] = Field(default_factory=list)
+    lora_bindings: list[LoraBinding] = Field(default_factory=list)
+    width: int
+    height: int
+    seed: int
+
+
+class MaskMetadata(BaseModel):
+    mask_path: str
+    source_width: int
+    source_height: int
+    mask_width: int
+    mask_height: int
+    brush_size: int
+
+
+class PanelCandidate(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("candidate"))
+    project_id: str
+    page_id: str
+    panel_id: str
+    image_path: str
+    thumbnail_path: Optional[str] = None
+    seed: int
+    prompt_snapshot: PromptSnapshot
+    workflow_id: str
+    comfy_prompt_id: str
+    generation_type: Literal["txt2img", "inpaint"] = "txt2img"
+    parent_candidate_id: Optional[str] = None
+    mask_path: Optional[str] = None
+    mask_metadata: Optional[MaskMetadata] = None
+    inpaint_instruction: Optional[str] = None
+    created_at: str = Field(default_factory=now_iso)
+
+
+class PanelGenerationRequest(BaseModel):
+    count: int = Field(default=4, ge=1, le=8)
+    workflow_id: Optional[str] = None
+    width: int = Field(default=1024, ge=256, le=2048)
+    height: int = Field(default=1024, ge=256, le=2048)
+
+
+class CandidateSelectionRequest(BaseModel):
+    candidate_id: str
+
+
+class PanelInpaintRequest(BaseModel):
+    mask_data_url: str = Field(..., min_length=1)
+    inpaint_instruction: str = Field(..., min_length=1)
+    workflow_id: Optional[str] = None
+    brush_size: int = Field(default=24, ge=1, le=256)
+    source_width: int = Field(default=1024, ge=1)
+    source_height: int = Field(default=1024, ge=1)
+    width: int = Field(default=1024, ge=256, le=2048)
+    height: int = Field(default=1024, ge=256, le=2048)
+
+
+class GenerationTask(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("generation"))
+    project_id: str
+    page_id: str
+    panel_id: str
+    workflow_id: str
+    status: Literal["pending", "queued", "running", "succeeded", "failed"] = "pending"
+    requested_count: int
+    succeeded_count: int = 0
+    failed_count: int = 0
+    candidate_ids: list[str] = Field(default_factory=list)
+    comfy_prompt_ids: list[str] = Field(default_factory=list)
+    error_message: Optional[str] = None
+    created_at: str = Field(default_factory=now_iso)
+    updated_at: str = Field(default_factory=now_iso)

@@ -1,0 +1,12 @@
+{
+  "id": "noobai-xl",
+  "name": "NoobAI-XL",
+  "base_model": "NoobAI-XL / SDXL",
+  "prompt_style": "tags",
+  "positive_prefix": "masterpiece, best quality, newest, anime screencap",
+  "negative_prompt": "lowres, worst quality, low quality, bad anatomy, extra fingers, missing fingers, bad hands, text, watermark, logo, signature",
+  "sampler_candidates": ["Euler", "Euler a", "DPM++ 2M Karras"],
+  "steps_range": [28, 40],
+  "cfg_range": [3.5, 5.5],
+  "size_presets": ["1024x1024", "832x1216", "1216x832"]
+}

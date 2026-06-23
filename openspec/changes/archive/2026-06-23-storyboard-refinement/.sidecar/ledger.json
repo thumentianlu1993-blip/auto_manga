@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.0",
+  "entries": [
+    {
+      "source": "plan-eng-review",
+      "session": 1,
+      "round": 1,
+      "timestamp": "2026-06-23T14:07:42+08:00",
+      "last_updated": "2026-06-23T14:07:42+08:00",
+      "mode": "full",
+      "artifacts_modified": [
+        "design.md",
+        "specs/storyboard-refinement/spec.md",
+        "tasks.md"
+      ],
+      "rounds_total_for_session": 1,
+      "issues_resolved": 3,
+      "findings": [
+        {
+          "id": "F-001",
+          "severity": "warning",
+          "category": "architecture",
+          "summary": "Accepting refined panels did not define handling for old candidate selections or page composition references.",
+          "resolution": "Added design/spec/tasks for not inheriting old candidates and resetting affected page composition state.",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        },
+        {
+          "id": "F-002",
+          "severity": "warning",
+          "category": "scope",
+          "summary": "Proposal promised editable refinement results but tasks only covered accept or abandon.",
+          "resolution": "Added candidate editing requirement, API/frontend tasks, and tests before accept.",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        },
+        {
+          "id": "F-003",
+          "severity": "info",
+          "category": "code-quality",
+          "summary": "Frontend refinement schema mapping was not explicit.",
+          "resolution": "Added frontend TypeScript/API mapping task and type check coverage.",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        }
+      ]
+    }
+  ]
+}

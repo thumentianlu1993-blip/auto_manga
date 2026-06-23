@@ -1,0 +1,15 @@
+{
+  "name": "uma-manga",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev:web": "npm --workspace apps/web run dev",
+    "build:web": "npm --workspace apps/web run build",
+    "test:web": "npm --workspace apps/web run test",
+    "test:api": ".venv/bin/python -m pytest",
+    "test": "npm run test:api && npm run test:web"
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0",
+  "entries": [
+    {
+      "source": "plan-eng-review",
+      "session": 1,
+      "round": 1,
+      "timestamp": "2026-06-22T11:57:46+08:00",
+      "last_updated": "2026-06-22T11:57:46+08:00",
+      "mode": "full",
+      "artifacts_modified": [
+        "design.md",
+        "tasks.md",
+        "specs/page-export/spec.md"
+      ],
+      "rounds_total_for_session": 1,
+      "issues_resolved": 4,
+      "findings": [
+        {
+          "id": "F-001",
+          "severity": "warning",
+          "category": "architecture",
+          "summary": "Export rendering and path validation needed an explicit service boundary instead of route-level logic.",
+          "resolution": "Design now keeps candidate resolution, path checks, rendering and ZIP creation in exporter.py service layer.",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        },
+        {
+          "id": "F-002",
+          "severity": "warning",
+          "category": "architecture",
+          "summary": "Candidate image paths needed project-directory containment checks to prevent tampered paths reading outside projects/.",
+          "resolution": "Design/spec/tasks now require resolve() containment validation and a 400 error for out-of-project paths.",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        },
+        {
+          "id": "F-003",
+          "severity": "warning",
+          "category": "performance",
+          "summary": "Batch ZIP export needed a bounded memory and no-half-artifact strategy.",
+          "resolution": "Design now requires temp ZIP creation, atomic replacement, and streaming/zipfile writing rather than retaining all PNGs in memory.",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        },
+        {
+          "id": "F-004",
+          "severity": "info",
+          "category": "test",
+          "summary": "Download response headers and frontend object URL behavior lacked explicit tests.",
+          "resolution": "Tasks/spec/design now cover media type, Content-Disposition and mocked Blob/object URL download tests.",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        }
+      ]
+    }
+  ]
+}

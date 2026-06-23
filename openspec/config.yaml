@@ -1,0 +1,113 @@
+schema: spec-driven
+context: |
+  Product summary:
+    This repository is the planning home for a local-first semi-automated manga creation workflow. The intended product turns a novel or story idea into an editable manga script, splits pages into multiple panels, generates multiple image candidates per panel through local image workflows, lets the user select and inpaint individual panels, then composes pages with Japanese-manga-style bubbles, narration boxes, and vertical Chinese text.
+
+  Current repository state:
+    The repo has a bootstrap application shell. It includes a FastAPI backend health endpoint, a React/Vite frontend shell, standard npm aggregation commands, placeholder shared/workflow/asset directories, and a local projects data directory protected from accidental commits. Existing files include:
+      - README.md: local setup, run, test, smoke-check, and privacy notes.
+      - package.json: root npm aggregation scripts and web workspace.
+      - pytest.ini: backend test discovery and pythonpath.
+      - apps/api/: FastAPI backend shell and health test.
+      - apps/web/: React/Vite frontend shell and app shell test.
+      - packages/schema/: placeholder for shared schemas.
+      - packages/prompt-compiler/: placeholder for prompt compilation.
+      - workflows/comfyui/: placeholder for ComfyUI workflow templates.
+      - assets/fonts/ and assets/bubble-presets/: placeholder rendering assets.
+      - projects/: local generated project data directory; private contents are ignored by .gitignore.
+      - docs/explore.md: research notes, constraints, and technical findings.
+      - docs/proposal.md: proposed MVP architecture, data model, phases, and acceptance criteria.
+      - openspec/: OpenSpec workflow metadata, specs, changes, and decisions.
+      - .codex/skills/: generated OpenSpec Codex skills. Do not hand-edit these generated skill files.
+
+  Runtime and stack:
+    Existing runtime available in this working environment:
+      - Node.js v26.0.0.
+      - npm 11.12.1.
+      - python3 3.9.6 in the current macOS workspace; backend target version is Python 3.11+.
+      - python is not on PATH in this environment.
+    Implemented runtime:
+      - Backend shell: FastAPI, Uvicorn, pytest, httpx, Python virtual environment with pip/requirements.txt.
+      - Frontend shell: React, TypeScript, Vite, Vitest, Testing Library.
+    Planned future runtime from docs/proposal.md:
+      - Backend persistence and app logic: Python 3.11+, FastAPI, Pydantic, SQLite, filesystem-backed assets.
+      - Frontend app logic: React, TypeScript, Vite, TanStack Query, Zustand, React Konva / Konva.
+      - Image backend: external local ComfyUI service, default preset NoobAI-XL.
+      - LLM backend: OpenAI-compatible local endpoint, with Qwen via Ollama or vLLM as the preferred first local model family.
+
+  Architecture:
+    Implemented composition:
+      - apps/api/ contains the FastAPI local backend shell. Entry point: apps/api/app/main.py.
+      - apps/web/ contains the React/Vite WebUI shell. Entry point: apps/web/src/main.tsx.
+      - packages/schema/ is reserved for shared schemas.
+      - packages/prompt-compiler/ is reserved for model-specific prompt compilation.
+      - workflows/comfyui/ is reserved for checked-in ComfyUI API workflow templates.
+      - assets/fonts/ and assets/bubble-presets/ are reserved for local rendering assets.
+      - projects/ is local user project data; do not commit private generated project contents.
+
+  Repo conventions and constraints:
+    - Keep OpenSpec planning artifacts under openspec/.
+    - Keep project research and architecture notes under docs/.
+    - Generated Codex OpenSpec skills live under .codex/skills/ and should not be hand-edited.
+    - Do not start product feature implementation until an OpenSpec change proposal, design, specs, and tasks exist.
+    - Do not make diffusion models generate Chinese dialogue text directly; render Chinese text in the layout layer.
+    - MVP image generation should be per-panel, followed by programmatic page layout and text overlay; do not default to whole-page diffusion generation.
+    - MVP image backend should default to ComfyUI + NoobAI-XL; keep Z-Image Turbo as a later pluggable backend unless a new spec changes that decision.
+    - Do not default to GPL third-party ComfyUI nodes as required dependencies without an explicit decision.
+    - For LoRA support, first support user-registered LoRA assets with trigger words and weights; automatic LoRA training is a later phase.
+
+  Build, run, and test:
+    Verified setup commands:
+      - node --version
+      - npm --version
+      - python3 --version
+      - openspec --version
+      - openspec list --json
+    Backend setup and run:
+      - python3 -m venv .venv
+      - source .venv/bin/activate
+      - python -m pip install -r apps/api/requirements.txt
+      - python -m uvicorn app.main:app --app-dir apps/api --reload --port 8000
+    Backend test:
+      - npm run test:api
+      - or: .venv/bin/python -m pytest
+    Backend smoke check:
+      - curl http://127.0.0.1:8000/health
+    Frontend setup and run:
+      - npm install
+      - npm run dev:web
+    Frontend build and test:
+      - npm run build:web
+      - npm run test:web
+    Full test:
+      - npm test
+
+  Validation:
+    Current setup validation:
+      - openspec --version
+      - openspec list --json
+      - openspec validate <change-name>
+      - npm test
+      - curl http://127.0.0.1:8000/health after starting the backend
+    There is no API auth, database, or business fixture system yet.
+
+  Work domains:
+    docs-spec:
+      Owns docs/, openspec/, and written architecture/specification artifacts.
+    backend:
+      Owns apps/api/, backend service code, SQLite persistence, local task orchestration, ComfyUI API client, and LLM client once those paths are created.
+    frontend:
+      Owns apps/web/, React UI, page editor, candidate selection UI, mask editing UI, and browser-side export/editing once those paths are created.
+    ai-workflow:
+      Owns packages/prompt-compiler/, workflows/comfyui/, assets/fonts/, assets/bubble-presets/, model presets, prompt compilation, and ComfyUI workflow mappings once those paths are created.
+
+rules:
+  tasks:
+    - "Prefix each task with its domain: (docs-spec), (backend), (frontend), or (ai-workflow)."
+    - "Order tasks so implementation precedes verification."
+    - "(docs-spec) owns docs/, openspec/, OpenSpec proposals/specs/design/tasks, and architecture notes."
+    - "(backend) owns apps/api/, backend service code, SQLite persistence, local task orchestration, ComfyUI API client, and LLM client after those paths are created."
+    - "(frontend) owns apps/web/, React UI, page editor, candidate selection, mask editing, and browser-side rendering/export after those paths are created."
+    - "(ai-workflow) owns packages/prompt-compiler/, workflows/comfyui/, assets/fonts/, assets/bubble-presets/, model presets, prompt compilation, LoRA metadata conventions, and workflow mappings after those paths are created."
+    - "If a task needs a directory that does not exist yet, explicitly include creating that directory or scaffold as part of the task."
+    - "Do not include product implementation tasks unless the proposal/design/specs for that change define the behavior."
