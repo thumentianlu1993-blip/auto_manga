@@ -14,6 +14,12 @@ export type ComfyUIConfig = {
   last_checked_at?: string | null;
   device_summary?: string | null;
   error_message?: string | null;
+  node_capabilities?: {
+    load_image: boolean;
+    ip_adapter: boolean;
+    controlnet: boolean;
+    available_node_types: string[];
+  } | null;
 };
 
 export type ModelPreset = {
@@ -68,13 +74,74 @@ export type WorkflowMapping = {
 export type WorkflowTemplate = {
   id: string;
   name: string;
-  kind: "txt2img" | "inpaint";
+  kind: "txt2img" | "img2img" | "inpaint";
   workflow_json: Record<string, unknown>;
   mappings: WorkflowMapping[];
+  capabilities: string[];
   is_usable: boolean;
   missing_fields: string[];
   created_at: string;
   updated_at: string;
+};
+
+export type ReferenceAsset = {
+  id: string;
+  project_id: string;
+  scope: "character" | "costume" | "scene" | "style";
+  source: "uploaded" | "generated" | "candidate" | "extracted";
+  image_path: string;
+  thumbnail_path?: string | null;
+  label: string;
+  tags: string[];
+  notes: string;
+  character_id?: string | null;
+  scene_key?: string | null;
+  source_candidate_id?: string | null;
+  locked: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ControlAsset = {
+  id: string;
+  project_id: string;
+  panel_id?: string | null;
+  kind: "layout" | "scribble" | "canny" | "lineart" | "depth" | "openpose" | "mask";
+  source: "auto_layout" | "uploaded" | "scene_master" | "candidate_extract" | "manual_edit";
+  image_path: string;
+  source_image_path?: string | null;
+  source_candidate_id?: string | null;
+  default_strength: number;
+  processor_settings: Record<string, unknown>;
+  status: "draft" | "accepted" | "rejected";
+  created_at: string;
+  updated_at: string;
+};
+
+export type PanelGuidance = {
+  panel_id: string;
+  reference_asset_ids: string[];
+  control_asset_ids: string[];
+  workflow_template_id?: string | null;
+  generation_mode: "txt2img" | "img2img" | "inpaint";
+  weights: Record<string, number>;
+  control_enabled: boolean;
+  prompt_override?: string | null;
+  negative_prompt_override?: string | null;
+  notes: string;
+  updated_at: string;
+};
+
+export type GuidanceSnapshot = {
+  workflow_template_id?: string | null;
+  generation_mode: "txt2img" | "img2img" | "inpaint";
+  reference_assets: ReferenceAsset[];
+  control_assets: ControlAsset[];
+  weights: Record<string, number>;
+  control_enabled: boolean;
+  prompt_override?: string | null;
+  negative_prompt_override?: string | null;
+  created_at: string;
 };
 
 export type PromptSnapshot = {
@@ -113,6 +180,7 @@ export type PanelCandidate = {
     brush_size: number;
   } | null;
   inpaint_instruction?: string | null;
+  guidance_snapshot?: GuidanceSnapshot | null;
   created_at: string;
 };
 
@@ -169,6 +237,7 @@ export type GenerationTask = {
   candidate_ids: string[];
   comfy_prompt_ids: string[];
   error_message?: string | null;
+  guidance_snapshot?: GuidanceSnapshot | null;
   created_at: string;
   updated_at: string;
 };
@@ -189,6 +258,7 @@ export type Panel = {
   visual_brief: string;
   dialogue_draft: string;
   selected_candidate_id?: string | null;
+  guidance?: PanelGuidance | null;
 };
 
 export type Page = {
@@ -348,9 +418,10 @@ export const api = {
   listWorkflows: () => requestJson<WorkflowTemplate[]>("/workflows"),
   createWorkflow: (payload: {
     name: string;
-    kind: "txt2img" | "inpaint";
+    kind: "txt2img" | "img2img" | "inpaint";
     workflow_json: Record<string, unknown>;
     mappings: WorkflowMapping[];
+    capabilities?: string[];
   }) => requestJson<WorkflowTemplate>("/workflows", { method: "POST", body: JSON.stringify(payload) }),
   listProjects: () => requestJson<ProjectSummary[]>("/projects"),
   getProject: (projectId: string) => requestJson<Project>(`/projects/${projectId}`),
@@ -370,9 +441,90 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(state)
     }),
-  exportPagePng: (projectId: string, pageId: string) =>
-    requestBlob(`/projects/${projectId}/pages/${pageId}/export.png`),
-  exportProjectPagesZip: (projectId: string) => requestBlob(`/projects/${projectId}/exports/pages.zip`),
+  exportPagePng: (projectId: string, pageId: string, includeText = false) =>
+    requestBlob(`/projects/${projectId}/pages/${pageId}/export.png?include_text=${includeText}`),
+  exportProjectPagesZip: (projectId: string, includeText = false) =>
+    requestBlob(`/projects/${projectId}/exports/pages.zip?include_text=${includeText}`),
+  listReferenceAssets: (projectId: string) => requestJson<ReferenceAsset[]>(`/projects/${projectId}/reference-assets`),
+  createReferenceAsset: (
+    projectId: string,
+    payload: {
+      scope: ReferenceAsset["scope"];
+      source: ReferenceAsset["source"];
+      image_path: string;
+      label?: string;
+      tags?: string[];
+      notes?: string;
+      character_id?: string | null;
+      scene_key?: string | null;
+      locked?: boolean;
+    }
+  ) =>
+    requestJson<ReferenceAsset>(`/projects/${projectId}/reference-assets`, {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  createReferenceAssetFromCandidate: (
+    projectId: string,
+    payload: {
+      candidate_id: string;
+      scope: ReferenceAsset["scope"];
+      label?: string;
+      tags?: string[];
+      notes?: string;
+      character_id?: string | null;
+      scene_key?: string | null;
+      locked?: boolean;
+    }
+  ) =>
+    requestJson<ReferenceAsset>(`/projects/${projectId}/reference-assets/from-candidate`, {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  listControlAssets: (projectId: string, panelId?: string) =>
+    requestJson<ControlAsset[]>(`/projects/${projectId}/control-assets${panelId ? `?panel_id=${panelId}` : ""}`),
+  createControlAsset: (
+    projectId: string,
+    payload: {
+      panel_id?: string | null;
+      kind: ControlAsset["kind"];
+      source: ControlAsset["source"];
+      image_path: string;
+      default_strength?: number;
+      processor_settings?: Record<string, unknown>;
+    }
+  ) =>
+    requestJson<ControlAsset>(`/projects/${projectId}/control-assets`, {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  acceptControlAsset: (projectId: string, assetId: string) =>
+    requestJson<ControlAsset>(`/projects/${projectId}/control-assets/${assetId}/accept`, { method: "POST" }),
+  rejectControlAsset: (projectId: string, assetId: string) =>
+    requestJson<ControlAsset>(`/projects/${projectId}/control-assets/${assetId}/reject`, { method: "POST" }),
+  generateControlAssetDraft: (
+    projectId: string,
+    pageId: string,
+    panelId: string,
+    payload: {
+      kind: ControlAsset["kind"];
+      width?: number;
+      height?: number;
+      source_candidate_id?: string | null;
+      processor_settings?: Record<string, unknown>;
+    }
+  ) =>
+    requestJson<ControlAsset>(`/projects/${projectId}/pages/${pageId}/panels/${panelId}/control-assets/generate`, {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  getPanelGuidance: (projectId: string, panelId: string) =>
+    requestJson<PanelGuidance>(`/projects/${projectId}/panels/${panelId}/guidance`),
+  savePanelGuidance: (projectId: string, panelId: string, guidance: PanelGuidance) =>
+    requestJson<PanelGuidance>(`/projects/${projectId}/panels/${panelId}/guidance`, {
+      method: "PUT",
+      body: JSON.stringify(guidance)
+    }),
   generatePanelCandidates: (
     projectId: string,
     pageId: string,

@@ -5,6 +5,7 @@ import {
   projectAssetUrl,
   type Character,
   type ComfyUIConfig,
+  type ControlAsset,
   type GenerationTask,
   type InputType,
   type LLMConfig,
@@ -13,6 +14,7 @@ import {
   type ModelPreset,
   type Panel,
   type PanelCandidate,
+  type PanelGuidance,
   type Page,
   type PageCompositionState,
   type PageTemplateId,
@@ -126,6 +128,7 @@ export function App() {
   const [taskMap, setTaskMap] = useState<Record<string, GenerationTask>>({});
   const [generationCounts, setGenerationCounts] = useState<Record<string, number>>({});
   const [compositionMap, setCompositionMap] = useState<Record<string, PageCompositionState>>({});
+  const [includeTextLayer, setIncludeTextLayer] = useState(false);
   const [refinements, setRefinements] = useState<StoryboardRefinement[]>([]);
   const [activeCompositionPageId, setActiveCompositionPageId] = useState("");
   const [status, setStatus] = useState("准备就绪");
@@ -431,7 +434,7 @@ export function App() {
       return;
     }
     await runAction("正在导出当前页 PNG", async () => {
-      const blob = await api.exportPagePng(activeProject.id, activeCompositionPage.id);
+      const blob = await api.exportPagePng(activeProject.id, activeCompositionPage.id, includeTextLayer);
       downloadBlob(blob, `page-${String(activeCompositionPage.index).padStart(3, "0")}.png`);
       setStatus("当前页 PNG 已导出");
     });
@@ -442,7 +445,7 @@ export function App() {
       return;
     }
     await runAction("正在导出全本 PNG", async () => {
-      const blob = await api.exportProjectPagesZip(activeProject.id);
+      const blob = await api.exportProjectPagesZip(activeProject.id, includeTextLayer);
       downloadBlob(blob, "pages.zip");
       setStatus("全本 PNG 已导出");
     });
@@ -968,6 +971,14 @@ export function App() {
                       ))}
                     </select>
                   </label>
+                  <label className="inline-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={includeTextLayer}
+                      onChange={(event) => setIncludeTextLayer(event.target.checked)}
+                    />
+                    导出文字层
+                  </label>
                   {activeCompositionPage && activeComposition ? (
                     <PageCompositionEditor
                       project={activeProject}
@@ -1104,6 +1115,16 @@ export function App() {
                               task={taskMap[panel.id]}
                               onSelect={(candidateId) => void selectCandidate(panel.id, candidateId)}
                               onInpaint={(payload) => void inpaintPanel(page.id, panel.id, payload)}
+                            />
+                            <ReferenceGuidancePanel
+                              projectId={activeProject.id}
+                              pageId={page.id}
+                              panelId={panel.id}
+                              selectedCandidateId={panel.selected_candidate_id}
+                              candidates={candidateMap[panel.id] ?? []}
+                              busy={busy}
+                              onStatus={setStatus}
+                              onError={setError}
                             />
                           </div>
                         ))}
@@ -1508,6 +1529,244 @@ function WorkflowList({ workflows }: { workflows: WorkflowTemplate[] }) {
   );
 }
 
+function ReferenceGuidancePanel({
+  projectId,
+  pageId,
+  panelId,
+  selectedCandidateId,
+  candidates,
+  busy,
+  onStatus,
+  onError
+}: {
+  projectId: string;
+  pageId: string;
+  panelId: string;
+  selectedCandidateId?: string | null;
+  candidates: PanelCandidate[];
+  busy: boolean;
+  onStatus: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const [controlEnabled, setControlEnabled] = useState(true);
+  const [guidance, setGuidance] = useState<PanelGuidance | null>(null);
+  const [activeControl, setActiveControl] = useState<ControlAsset | null>(null);
+  const [guidanceLoading, setGuidanceLoading] = useState(true);
+  const selectedCandidate = candidates.find((candidate) => candidate.id === selectedCandidateId);
+
+  useEffect(() => {
+    let cancelled = false;
+    setGuidanceLoading(true);
+    Promise.all([api.getPanelGuidance(projectId, panelId), api.listControlAssets(projectId, panelId)])
+      .then(([loaded, controls]) => {
+        if (cancelled) {
+          return;
+        }
+        setGuidance(loaded);
+        setControlEnabled(loaded.control_enabled);
+        setActiveControl(controls.find((control) => loaded.control_asset_ids.includes(control.id)) ?? null);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          onError(messageFromError(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setGuidanceLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, panelId, onError]);
+
+  function guidanceBase(): PanelGuidance {
+    return (
+      guidance ?? {
+        panel_id: panelId,
+        reference_asset_ids: [],
+        control_asset_ids: [],
+        workflow_template_id: null,
+        generation_mode: "txt2img",
+        weights: {},
+        control_enabled: controlEnabled,
+        prompt_override: null,
+        negative_prompt_override: null,
+        notes: "",
+        updated_at: new Date().toISOString()
+      }
+    );
+  }
+
+  async function saveGuidance(patch: Partial<PanelGuidance>, successMessage?: string) {
+    const nextGuidance: PanelGuidance = {
+      ...guidanceBase(),
+      ...patch,
+      panel_id: panelId,
+      updated_at: new Date().toISOString()
+    };
+    const saved = await api.savePanelGuidance(projectId, panelId, nextGuidance);
+    setGuidance(saved);
+    setControlEnabled(saved.control_enabled);
+    if (successMessage) {
+      onStatus(successMessage);
+    }
+    return saved;
+  }
+
+  async function updateControlEnabled(checked: boolean) {
+    if (guidanceLoading) {
+      return;
+    }
+    setControlEnabled(checked);
+    onError("");
+    try {
+      await saveGuidance({ control_enabled: checked }, checked ? "控制图已启用" : "控制图已关闭");
+    } catch (err) {
+      setControlEnabled(guidanceBase().control_enabled);
+      onError(messageFromError(err));
+    }
+  }
+
+  async function generateLayoutControl() {
+    if (guidanceLoading) {
+      return;
+    }
+    onError("");
+    try {
+      const control = await api.generateControlAssetDraft(projectId, pageId, panelId, {
+        kind: "layout",
+        width: 832,
+        height: 1216,
+        processor_settings: { subject: "center" }
+      });
+      setActiveControl(control);
+      const current = guidanceBase();
+      await saveGuidance(
+        {
+          control_asset_ids: [control.id],
+          control_enabled: false,
+          weights: { ...current.weights, controlnet: control.default_strength },
+          notes: "由界面生成的 layout 控制图"
+        },
+        "layout 控制图草稿已生成"
+      );
+    } catch (err) {
+      onError(messageFromError(err));
+    }
+  }
+
+  async function extractEdgeControl() {
+    if (guidanceLoading || !selectedCandidate) {
+      return;
+    }
+    onError("");
+    try {
+      const control = await api.generateControlAssetDraft(projectId, pageId, panelId, {
+        kind: "lineart",
+        source_candidate_id: selectedCandidate.id,
+        processor_settings: { threshold: 96 }
+      });
+      setActiveControl(control);
+      const current = guidanceBase();
+      await saveGuidance(
+        {
+          control_asset_ids: [control.id],
+          control_enabled: false,
+          weights: { ...current.weights, controlnet: control.default_strength },
+          notes: "由候选图提取的 edge 控制图"
+        },
+        "edge 控制图草稿已生成"
+      );
+    } catch (err) {
+      onError(messageFromError(err));
+    }
+  }
+
+  async function acceptActiveControl() {
+    if (!activeControl || guidanceLoading) {
+      return;
+    }
+    onError("");
+    try {
+      const accepted = await api.acceptControlAsset(projectId, activeControl.id);
+      setActiveControl(accepted);
+      await saveGuidance(
+        {
+          control_asset_ids: [accepted.id],
+          control_enabled: true,
+          notes: "用户已接受控制图"
+        },
+        "控制图已接受并启用"
+      );
+    } catch (err) {
+      onError(messageFromError(err));
+    }
+  }
+
+  async function rejectActiveControl() {
+    if (!activeControl || guidanceLoading) {
+      return;
+    }
+    onError("");
+    try {
+      await api.rejectControlAsset(projectId, activeControl.id);
+      setActiveControl(null);
+      await saveGuidance(
+        {
+          control_asset_ids: guidanceBase().control_asset_ids.filter((assetId) => assetId !== activeControl.id),
+          control_enabled: false,
+          notes: "用户已拒绝控制图"
+        },
+        "控制图已拒绝"
+      );
+    } catch (err) {
+      onError(messageFromError(err));
+    }
+  }
+
+  return (
+    <section className="reference-guidance" aria-label="参考图与控制图">
+      <div className="panel-heading">
+        <h4>参考图与控制图</h4>
+        <label className="inline-checkbox">
+          <input
+            type="checkbox"
+            checked={controlEnabled}
+            disabled={busy || guidanceLoading}
+            onChange={(event) => void updateControlEnabled(event.target.checked)}
+          />
+          使用控制图
+        </label>
+      </div>
+      <div className="button-row">
+        <button type="button" onClick={() => void generateLayoutControl()} disabled={busy || guidanceLoading}>
+          生成 layout 控制图
+        </button>
+        <button type="button" onClick={() => void extractEdgeControl()} disabled={busy || guidanceLoading || !selectedCandidate}>
+          从候选图提取 edge
+        </button>
+      </div>
+      {activeControl ? (
+        <div className="button-row">
+          <span className="muted-text">控制图 {activeControl.status}</span>
+          {activeControl.status === "draft" ? (
+            <>
+              <button type="button" onClick={() => void acceptActiveControl()} disabled={busy || guidanceLoading}>
+                接受控制图
+              </button>
+              <button type="button" onClick={() => void rejectActiveControl()} disabled={busy || guidanceLoading}>
+                拒绝控制图
+              </button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function CandidateGrid({
   projectId,
   pageId,
@@ -1546,6 +1805,12 @@ function CandidateGrid({
               <div className="candidate-meta">
                 <strong>seed {candidate.seed}</strong>
                 <span>{candidate.prompt_snapshot.positive_prompt.slice(0, 96)}</span>
+                {candidate.guidance_snapshot ? (
+                  <span>
+                    参考 {candidate.guidance_snapshot.reference_assets.length} · 控制{" "}
+                    {candidate.guidance_snapshot.control_assets.length}
+                  </span>
+                ) : null}
               </div>
               <button type="button" onClick={() => onSelect(candidate.id)} disabled={candidate.id === selectedCandidateId}>
                 {candidate.id === selectedCandidateId ? "已选择" : "选择"}

@@ -1,0 +1,28 @@
+{
+  "name": "Illustrious XL 参考图 + ControlNet 示例",
+  "kind": "txt2img",
+  "capabilities": ["ip_adapter", "controlnet_lineart"],
+  "workflow_json": {
+    "1": { "class_type": "CLIPTextEncode", "inputs": {} },
+    "2": { "class_type": "CLIPTextEncode", "inputs": {} },
+    "3": { "class_type": "KSampler", "inputs": {} },
+    "4": { "class_type": "EmptyLatentImage", "inputs": {} },
+    "5": { "class_type": "LoadImage", "inputs": {} },
+    "6": { "class_type": "IPAdapter", "inputs": {} },
+    "7": { "class_type": "LoadImage", "inputs": {} },
+    "8": { "class_type": "ControlNetApply", "inputs": {} }
+  },
+  "mappings": [
+    { "field": "positive_prompt", "node_id": "1", "input_name": "text", "required": true },
+    { "field": "negative_prompt", "node_id": "2", "input_name": "text", "required": true },
+    { "field": "seed", "node_id": "3", "input_name": "seed", "required": true },
+    { "field": "width", "node_id": "4", "input_name": "width", "required": true },
+    { "field": "height", "node_id": "4", "input_name": "height", "required": true },
+    { "field": "reference_image", "node_id": "5", "input_name": "image", "required": true },
+    { "field": "ip_adapter_weight", "node_id": "6", "input_name": "weight", "required": true },
+    { "field": "control_image", "node_id": "7", "input_name": "image", "required": true },
+    { "field": "control_type", "node_id": "8", "input_name": "control_type", "required": true },
+    { "field": "controlnet_strength", "node_id": "8", "input_name": "strength", "required": true },
+    { "field": "denoise", "node_id": "3", "input_name": "denoise", "required": true }
+  ]
+}

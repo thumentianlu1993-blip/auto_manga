@@ -5,15 +5,18 @@ from typing import Optional
 
 from app.schemas import (
     ComfyUIConfig,
+    ControlAsset,
     GenerationTask,
     LoraAsset,
     LoraAssetCreate,
     LoraAssetUpdate,
     LoraStatus,
     PanelCandidate,
+    PanelGuidance,
     PlanningSnapshot,
     Project,
     ProjectSummary,
+    ReferenceAsset,
     StoryboardRefinement,
     WorkflowTemplate,
     WorkflowTemplateCreate,
@@ -45,6 +48,26 @@ def panel_candidates_dir(project_id: str, panel_id: str) -> Path:
 
 def panel_masks_dir(project_id: str, panel_id: str) -> Path:
     path = project_dir(project_id) / "panels" / panel_id / "masks"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def reference_assets_dir(project_id: str) -> Path:
+    path = project_dir(project_id) / "references"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def control_assets_dir(project_id: str, panel_id: Optional[str] = None) -> Path:
+    path = project_dir(project_id) / "controls"
+    if panel_id:
+        path = path / panel_id
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def thumbnails_dir(project_id: str) -> Path:
+    path = project_dir(project_id) / "thumbnails"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -168,6 +191,40 @@ def initialize_database() -> None:
                 payload TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS reference_assets (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS control_assets (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                panel_id TEXT,
+                payload TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS panel_guidance (
+                project_id TEXT NOT NULL,
+                panel_id TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY(project_id, panel_id)
             )
             """
         )
@@ -392,6 +449,7 @@ def create_workflow_template(payload: WorkflowTemplateCreate) -> WorkflowTemplat
         kind=payload.kind,
         workflow_json=payload.workflow_json,
         mappings=payload.mappings,
+        capabilities=payload.capabilities,
     )
     return save_workflow_template(template)
 
@@ -592,3 +650,144 @@ def list_storyboard_refinements(project_id: str) -> list[StoryboardRefinement]:
             (project_id,),
         ).fetchall()
     return [StoryboardRefinement.model_validate(json.loads(row["payload"])) for row in rows]
+
+
+def save_reference_asset(asset: ReferenceAsset) -> ReferenceAsset:
+    initialize_database()
+    asset.updated_at = now_iso()
+    with connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO reference_assets (id, project_id, payload, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                payload = excluded.payload,
+                updated_at = excluded.updated_at
+            """,
+            (asset.id, asset.project_id, asset.model_dump_json(), asset.created_at, asset.updated_at),
+        )
+    return asset
+
+
+def get_reference_asset(project_id: str, asset_id: str) -> Optional[ReferenceAsset]:
+    initialize_database()
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT payload FROM reference_assets WHERE project_id = ? AND id = ?",
+            (project_id, asset_id),
+        ).fetchone()
+    if row is None:
+        return None
+    return ReferenceAsset.model_validate(json.loads(row["payload"]))
+
+
+def list_reference_assets(project_id: str) -> list[ReferenceAsset]:
+    initialize_database()
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT payload FROM reference_assets WHERE project_id = ? ORDER BY updated_at DESC",
+            (project_id,),
+        ).fetchall()
+    return [ReferenceAsset.model_validate(json.loads(row["payload"])) for row in rows]
+
+
+def delete_reference_asset(project_id: str, asset_id: str) -> bool:
+    initialize_database()
+    with connect() as connection:
+        cursor = connection.execute(
+            "DELETE FROM reference_assets WHERE project_id = ? AND id = ?",
+            (project_id, asset_id),
+        )
+    return cursor.rowcount > 0
+
+
+def save_control_asset(asset: ControlAsset) -> ControlAsset:
+    initialize_database()
+    asset.updated_at = now_iso()
+    with connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO control_assets (id, project_id, panel_id, payload, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                panel_id = excluded.panel_id,
+                payload = excluded.payload,
+                updated_at = excluded.updated_at
+            """,
+            (asset.id, asset.project_id, asset.panel_id, asset.model_dump_json(), asset.created_at, asset.updated_at),
+        )
+    return asset
+
+
+def get_control_asset(project_id: str, asset_id: str) -> Optional[ControlAsset]:
+    initialize_database()
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT payload FROM control_assets WHERE project_id = ? AND id = ?",
+            (project_id, asset_id),
+        ).fetchone()
+    if row is None:
+        return None
+    return ControlAsset.model_validate(json.loads(row["payload"]))
+
+
+def list_control_assets(project_id: str, panel_id: Optional[str] = None) -> list[ControlAsset]:
+    initialize_database()
+    if panel_id:
+        sql = "SELECT payload FROM control_assets WHERE project_id = ? AND panel_id = ? ORDER BY updated_at DESC"
+        params = (project_id, panel_id)
+    else:
+        sql = "SELECT payload FROM control_assets WHERE project_id = ? ORDER BY updated_at DESC"
+        params = (project_id,)
+    with connect() as connection:
+        rows = connection.execute(sql, params).fetchall()
+    return [ControlAsset.model_validate(json.loads(row["payload"])) for row in rows]
+
+
+def delete_control_asset(project_id: str, asset_id: str) -> bool:
+    initialize_database()
+    with connect() as connection:
+        cursor = connection.execute(
+            "DELETE FROM control_assets WHERE project_id = ? AND id = ?",
+            (project_id, asset_id),
+        )
+    return cursor.rowcount > 0
+
+
+def save_panel_guidance(project_id: str, guidance: PanelGuidance) -> PanelGuidance:
+    initialize_database()
+    guidance.updated_at = now_iso()
+    with connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO panel_guidance (project_id, panel_id, payload, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(project_id, panel_id) DO UPDATE SET
+                payload = excluded.payload,
+                updated_at = excluded.updated_at
+            """,
+            (project_id, guidance.panel_id, guidance.model_dump_json(), guidance.updated_at),
+        )
+    return guidance
+
+
+def get_panel_guidance(project_id: str, panel_id: str) -> Optional[PanelGuidance]:
+    initialize_database()
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT payload FROM panel_guidance WHERE project_id = ? AND panel_id = ?",
+            (project_id, panel_id),
+        ).fetchone()
+    if row is None:
+        return None
+    return PanelGuidance.model_validate(json.loads(row["payload"]))
+
+
+def list_panel_guidance(project_id: str) -> list[PanelGuidance]:
+    initialize_database()
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT payload FROM panel_guidance WHERE project_id = ? ORDER BY updated_at DESC",
+            (project_id,),
+        ).fetchall()
+    return [PanelGuidance.model_validate(json.loads(row["payload"])) for row in rows]

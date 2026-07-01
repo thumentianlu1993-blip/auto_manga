@@ -35,6 +35,20 @@ def test_comfyui_config_can_be_checked_successfully(tmp_path, monkeypatch) -> No
     assert "mock comfyui" in checked["device_summary"]
 
 
+def test_comfyui_check_records_reference_and_control_node_capabilities(tmp_path, monkeypatch) -> None:
+    client = make_client(tmp_path, monkeypatch)
+    client.put("/comfyui/config", json={"base_url": "mock://comfyui"})
+
+    response = client.post("/comfyui/check")
+
+    assert response.status_code == 200
+    checked = response.json()
+    assert checked["node_capabilities"]["load_image"] is True
+    assert checked["node_capabilities"]["ip_adapter"] is True
+    assert checked["node_capabilities"]["controlnet"] is True
+    assert "IPAdapter" in checked["node_capabilities"]["available_node_types"]
+
+
 def test_comfyui_check_failure_is_persisted(tmp_path, monkeypatch) -> None:
     client = make_client(tmp_path, monkeypatch)
     client.put("/comfyui/config", json={"base_url": "mock://offline"})
@@ -190,3 +204,121 @@ def test_inpaint_workflow_is_usable_when_required_mappings_exist(tmp_path, monke
     assert response.status_code == 200
     assert response.json()["is_usable"] is True
     assert response.json()["missing_fields"] == []
+
+
+def test_img2img_workflow_reports_missing_image_and_denoise_mappings(tmp_path, monkeypatch) -> None:
+    client = make_client(tmp_path, monkeypatch)
+    fields = ["positive_prompt", "negative_prompt", "seed", "width", "height"]
+
+    response = client.post(
+        "/workflows",
+        json={
+            "name": "缺少 img2img 映射",
+            "kind": "img2img",
+            "workflow_json": {"1": {"inputs": {}}},
+            "mappings": [{"field": field, "node_id": "1", "input_name": field} for field in fields],
+        },
+    )
+
+    assert response.status_code == 200
+    workflow = response.json()
+    assert workflow["is_usable"] is False
+    assert "input_image" in workflow["missing_fields"]
+    assert "denoise" in workflow["missing_fields"]
+
+
+def test_reference_control_workflow_reports_missing_capability_mappings(tmp_path, monkeypatch) -> None:
+    client = make_client(tmp_path, monkeypatch)
+    fields = ["positive_prompt", "negative_prompt", "seed", "width", "height"]
+
+    response = client.post(
+        "/workflows",
+        json={
+            "name": "缺少引导映射",
+            "kind": "txt2img",
+            "workflow_json": {"1": {"inputs": {}}},
+            "capabilities": ["ip_adapter", "controlnet_canny"],
+            "mappings": [{"field": field, "node_id": "1", "input_name": field} for field in fields],
+        },
+    )
+
+    assert response.status_code == 200
+    workflow = response.json()
+    assert workflow["is_usable"] is False
+    assert "reference_image" in workflow["missing_fields"]
+    assert "control_image" in workflow["missing_fields"]
+    assert "controlnet_strength" in workflow["missing_fields"]
+
+
+def test_mask_workflow_reports_missing_mask_mapping(tmp_path, monkeypatch) -> None:
+    client = make_client(tmp_path, monkeypatch)
+    fields = ["positive_prompt", "negative_prompt", "seed", "width", "height"]
+
+    response = client.post(
+        "/workflows",
+        json={
+            "name": "缺少 mask 映射",
+            "kind": "txt2img",
+            "workflow_json": {"1": {"inputs": {}}},
+            "capabilities": ["mask"],
+            "mappings": [{"field": field, "node_id": "1", "input_name": field} for field in fields],
+        },
+    )
+
+    assert response.status_code == 200
+    workflow = response.json()
+    assert workflow["is_usable"] is False
+    assert "mask_image" in workflow["missing_fields"]
+
+
+def test_workflow_reports_missing_local_node_capabilities(tmp_path, monkeypatch) -> None:
+    client = make_client(tmp_path, monkeypatch)
+    fields = ["positive_prompt", "negative_prompt", "seed", "width", "height"]
+    guidance_fields = ["reference_image", "ip_adapter_weight", "control_image", "controlnet_strength"]
+
+    response = client.post(
+        "/workflows",
+        json={
+            "name": "节点缺失 workflow",
+            "kind": "txt2img",
+            "workflow_json": {"1": {"inputs": {}}},
+            "capabilities": ["ip_adapter", "controlnet_canny"],
+            "mappings": [
+                {"field": field, "node_id": "1", "input_name": field}
+                for field in [*fields, *guidance_fields]
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    workflow = response.json()
+    assert workflow["is_usable"] is False
+    assert "ComfyUI 节点能力未检查" in workflow["missing_fields"]
+
+
+def test_workflow_accepts_reference_control_mappings_after_node_check(tmp_path, monkeypatch) -> None:
+    client = make_client(tmp_path, monkeypatch)
+    client.put("/comfyui/config", json={"base_url": "mock://comfyui"})
+    client.post("/comfyui/check")
+    fields = ["positive_prompt", "negative_prompt", "seed", "width", "height"]
+    guidance_fields = ["reference_image", "ip_adapter_weight", "control_image", "control_type", "controlnet_strength", "denoise"]
+
+    response = client.post(
+        "/workflows",
+        json={
+            "name": "参考控制 workflow",
+            "kind": "txt2img",
+            "workflow_json": {"1": {"inputs": {}}},
+            "capabilities": ["ip_adapter", "controlnet_canny"],
+            "mappings": [
+                {"field": field, "node_id": "1", "input_name": field}
+                for field in [*fields, *guidance_fields]
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    workflow = response.json()
+    assert workflow["is_usable"] is True
+    assert workflow["capabilities"] == ["ip_adapter", "controlnet_canny"]
+    assert workflow["missing_fields"] == []

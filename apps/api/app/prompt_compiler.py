@@ -1,3 +1,4 @@
+import re
 from typing import Optional
 
 from app.assets import NOOBAI_XL_PRESET, get_model_preset
@@ -26,10 +27,11 @@ def compile_panel_prompt(project: Project, panel: Panel, seed: int, width: int, 
 
     positive_parts = [
         preset.positive_prefix,
-        "manga panel, anime illustration, clean lineart, cinematic composition",
+        "single scene, one image, Japanese anime style, visual novel cg, finished illustration, no panel borders",
         *character_triggers,
         *style_triggers,
-        compile_visual_prompt(panel.visual_brief),
+        compile_visibility_prompt(panel_characters),
+        compile_visual_prompt(panel.visual_brief, {character.name for character in panel_characters}),
     ]
     positive_prompt = join_prompt_parts(positive_parts)
     lora_bindings = [*character_loras, *project.asset_bindings.style_loras]
@@ -94,19 +96,70 @@ def visible_panel_characters(project: Project, panel: Panel):
 
 def character_prompt_tags(name: str, aliases: list[str]) -> list[str]:
     known_tags = {
-        "训练员": ["1boy", "adult man", "trainer", "neat casual clothes"],
-        "菱钻奇宝": ["hishi miracle (umamusume)", "hishi miracle", "horse ears", "horse tail"],
+        "训练员": ["1boy", "solo male", "adult man", "short black hair", "trainer", "neat casual clothes", "no horse ears", "no horse tail"],
+        "菱钻奇宝": [
+            "hishi miracle \\(umamusume\\)",
+            "hishi miracle (umamusume)",
+            "1girl",
+            "horse ears",
+            "horse tail",
+            "blue striped white ear covers",
+            "yellow ear ornament",
+            "yellow hair ribbon",
+            "yellow hairclip",
+            "short twintails",
+        ],
     }
     if name in known_tags:
         return known_tags[name]
     return aliases or [name]
 
 
-def compile_visual_prompt(visual_brief: str) -> str:
+def compile_visibility_prompt(panel_characters) -> str:
+    if panel_characters:
+        return ""
+    return "object focus, scenery, no face, no portrait, no horse ears, no horse tail"
+
+
+def compile_visual_prompt(visual_brief: str, visible_character_names: set[str]) -> str:
     translated_tags: list[str] = []
     phrase_tags = [
+        ("全景走廊", ["wide shot", "apartment hallway", "empty corridor", "one point perspective"]),
+        ("走廊", ["apartment hallway", "indoor corridor"]),
+        ("训练员背影", ["1boy", "adult man", "trainer", "from behind", "back view"]),
+        ("背影", ["from behind", "back view"]),
+        ("阳光", ["sunlight", "soft light", "bright highlights"]),
+        ("窗户", ["window light"]),
+        ("明亮光斑", ["dappled sunlight", "light spots on floor"]),
+        ("干净整洁", ["clean interior", "tidy background"]),
+        ("墙壁浅色", ["light colored wall"]),
+        ("低角度", ["low angle"]),
+        ("纵深感", ["strong perspective", "depth of field"]),
+        ("特写", ["close-up"]),
+        ("鞋", ["shoes", "feet focus"]),
+        ("枯叶", ["withered leaf", "fallen leaf"]),
+        ("高光", ["highlight"]),
+        ("中景", ["medium shot"]),
+        ("门牌", ["door plate", "apartment number plate"]),
+        ("欢迎", ["welcome sticker"]),
+        ("贴纸", ["sticker"]),
+        ("背景虚化", ["blurred background", "depth of field"]),
+        ("门底部缝隙", ["bottom of door", "door gap", "low angle close-up"]),
+        ("门缝", ["door gap"]),
+        ("暗红色光线", ["dim red light", "ominous red glow"]),
+        ("红色光线", ["red light"]),
+        ("门框", ["door frame"]),
+        ("灰尘", ["dust"]),
+        ("门铃", ["doorbell button"]),
+        ("按钮", ["button"]),
+        ("手指按下", ["finger pressing button", "hand close-up"]),
+        ("手指", ["hand close-up"]),
+        ("表情期待", ["expectant expression"]),
         ("门外视角", ["outside apartment door", "exterior doorway view", "back view"]),
         ("门内暖光透出", ["warm light from inside", "soft warm lighting"]),
+        ("门内视角", ["view from inside doorway", "interior point of view"]),
+        ("门把手", ["door handle"]),
+        ("门缝逐渐扩大", ["opening door", "door gap widening"]),
         ("玄关", ["apartment entrance", "genkan"]),
         ("鞋柜", ["shoe cabinet"]),
         ("装饰画", ["framed wall art"]),
@@ -115,11 +168,49 @@ def compile_visual_prompt(visual_brief: str) -> str:
         ("训练员站在门前", ["solo", "1boy", "adult man", "trainer", "back view", "standing in front of closed apartment door"]),
         ("手刚离开门铃", ["right hand pressing doorbell button", "doorbell button", "close-up hand near doorbell"]),
         ("门打开", ["open front door", "doorway", "greeting at doorway"]),
-        ("奇宝站在门内", ["solo", "1girl", "hishi miracle (umamusume)", "standing inside doorway", "looking at viewer"]),
+        ("门完全打开", ["open front door", "doorway", "standing in doorway"]),
+        (
+            "奇宝站在门内",
+            [
+                "solo",
+                "1girl",
+                "hishi miracle \\(umamusume\\)",
+                "blue striped white ear covers",
+                "yellow ear ornament",
+                "standing inside doorway",
+                "looking at viewer",
+            ],
+        ),
+        (
+            "奇宝",
+            [
+                "hishi miracle \\(umamusume\\)",
+                "1girl",
+                "horse ears",
+                "horse tail",
+                "blue striped white ear covers",
+                "yellow ear ornament",
+                "yellow hair ribbon",
+                "short twintails",
+            ],
+        ),
+        ("围裙", ["apron"]),
+        ("锅铲", ["spatula"]),
+        ("月牙", ["closed eyes", "happy smile"]),
+        ("笑容灿烂", ["bright smile", "happy expression"]),
+        ("笑容", ["smile"]),
+        ("客厅", ["living room"]),
+        ("厨房", ["kitchen"]),
+        ("暖色调", ["warm lighting", "cozy interior"]),
+        ("沙发", ["sofa"]),
         ("居家连衣裙", ["casual home dress"]),
         ("双手交握", ["hands clasped"]),
         ("笑容温暖", ["warm smile", "gentle expression"]),
         ("训练员微微弯腰", ["adult man", "trainer", "slightly bowing"]),
+        ("微微弯腰", ["slightly bowing"]),
+        ("公文包", ["briefcase"]),
+        ("打招呼", ["waving hand"]),
+        ("温和微笑", ["gentle smile"]),
         ("表情惊喜", ["surprised expression"]),
         ("暖色灯光", ["warm interior lighting"]),
         ("挂钟", ["wall clock"]),
@@ -128,6 +219,8 @@ def compile_visual_prompt(visual_brief: str) -> str:
         ("欢迎姿态", ["welcoming pose"]),
     ]
     for phrase, tags in phrase_tags:
+        if phrase in {"奇宝站在门内", "奇宝"} and "菱钻奇宝" not in visible_character_names:
+            continue
         if "突出奇宝" in visual_brief and ("训练员" in phrase or "从训练员" in phrase):
             continue
         if phrase in visual_brief:
@@ -136,12 +229,16 @@ def compile_visual_prompt(visual_brief: str) -> str:
     normalized_brief = normalize_visual_brief(visual_brief)
     if not translated_tags:
         return normalized_brief
+    if is_cjk_heavy(normalized_brief):
+        return ", ".join(dedupe(translated_tags))
     return ", ".join([*dedupe(translated_tags), normalized_brief])
 
 
 def compile_negative_prompt(base_negative_prompt: str, panel_characters) -> str:
     negative_tags = [base_negative_prompt]
     character_names = {character.name for character in panel_characters}
+    if not character_names:
+        negative_tags.append("1girl, girl, woman, female, 1boy, boy, man, male, face, portrait, horse ears, horse tail")
     if character_names == {"训练员"}:
         negative_tags.append("1girl, girl, woman, female, horse ears, horse tail")
     if character_names == {"菱钻奇宝"}:
@@ -171,3 +268,10 @@ def join_prompt_parts(parts: list[str]) -> str:
 
 def normalize_visual_brief(visual_brief: str) -> str:
     return visual_brief.replace("，", ", ").replace("。", "").strip()
+
+
+def is_cjk_heavy(text: str) -> bool:
+    if not text:
+        return False
+    cjk_count = len(re.findall(r"[\u3400-\u9fff]", text))
+    return cjk_count >= 6

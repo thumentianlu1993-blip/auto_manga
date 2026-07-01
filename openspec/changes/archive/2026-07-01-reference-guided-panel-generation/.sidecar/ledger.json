@@ -1,0 +1,64 @@
+{
+  "schema_version": "1.0",
+  "entries": [
+    {
+      "source": "plan-eng-review",
+      "session": 1,
+      "round": 1,
+      "timestamp": "2026-06-30T17:18:04+08:00",
+      "last_updated": "2026-06-30T17:18:04+08:00",
+      "mode": "full",
+      "artifacts_modified": [
+        "proposal.md",
+        "design.md",
+        "specs/asset-workflow-management/spec.md",
+        "specs/panel-generation/spec.md",
+        "tasks.md"
+      ],
+      "rounds_total_for_session": 1,
+      "issues_resolved": 4,
+      "findings": [
+        {
+          "id": "F-001",
+          "severity": "warning",
+          "category": "scope",
+          "summary": "控制图范围过宽，容易把 depth/openpose 自动预处理误纳入首版实现",
+          "resolution": "收敛为 layout/scribble 与 edge/lineart 竖切，depth/openpose 先作为可上传可绑定类型",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        },
+        {
+          "id": "F-002",
+          "severity": "warning",
+          "category": "architecture",
+          "summary": "缺少 ComfyUI Desktop 自定义节点能力检查，workflow 映射通过也可能运行失败",
+          "resolution": "新增 /object_info 节点能力检查 requirement、design decision 和 implementation tasks",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        },
+        {
+          "id": "F-003",
+          "severity": "warning",
+          "category": "consistency",
+          "summary": "控制图绑定场景与草稿控制图不自动生成规则存在语义冲突",
+          "resolution": "调整绑定场景为根据控制图状态和用户开关决定是否加载",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        },
+        {
+          "id": "F-004",
+          "severity": "warning",
+          "category": "test",
+          "summary": "缺少前后端类型同步和参考/控制引导端到端 mock 生成测试任务",
+          "resolution": "新增前端 API 类型同步任务和端到端 mock 生成测试任务",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        }
+      ]
+    }
+  ]
+}

@@ -10,12 +10,27 @@ from app.assets import check_comfyui, get_model_preset, list_model_presets, miss
 from app.composition import PageCompositionError, build_default_composition, get_page, validate_composition_state
 from app.exporter import PageExportError, export_page_png, export_project_pages_zip
 from app.generation import PanelGenerationError, generate_panel_candidates
+from app.guidance_assets import (
+    ProjectAssetError,
+    accept_control_asset,
+    create_control_asset,
+    create_reference_asset,
+    create_reference_asset_from_candidate,
+    generate_control_asset,
+    reject_control_asset,
+    replace_control_asset,
+    update_reference_asset,
+)
 from app.inpaint import PanelInpaintError, inpaint_panel_candidate
 from app.llm import ModelOutputError, ModelUnavailableError, OpenAICompatibleClient
 from app.planner import plan_project
 from app.schemas import (
     CandidateSelectionRequest,
     ComfyUIConfig,
+    ControlAsset,
+    ControlAssetCreate,
+    ControlAssetGenerateRequest,
+    ControlAssetReplaceRequest,
     GenerationTask,
     LLMConfig,
     LoraAsset,
@@ -26,11 +41,16 @@ from app.schemas import (
     PageCompositionState,
     PanelCandidate,
     PanelGenerationRequest,
+    PanelGuidance,
     PanelInpaintRequest,
     PlanningRequest,
     PlanningSnapshot,
     Project,
     ProjectLoraBindings,
+    ReferenceAsset,
+    ReferenceAssetCreate,
+    ReferenceAssetFromCandidateRequest,
+    ReferenceAssetUpdate,
     RegenerateRequest,
     StoryboardRefinement,
     StoryboardRefinementActionResponse,
@@ -49,6 +69,8 @@ from app.storage import (
     get_generation_task,
     get_llm_config,
     get_lora_asset,
+    get_control_asset,
+    get_panel_guidance,
     get_panel_candidate,
     get_page_composition,
     get_project,
@@ -56,8 +78,11 @@ from app.storage import (
     get_storyboard_refinement,
     get_workflow_template,
     list_lora_assets,
+    list_control_assets,
+    list_panel_guidance,
     list_panel_candidates,
     list_projects,
+    list_reference_assets,
     list_snapshots,
     list_storyboard_refinements,
     list_workflow_templates,
@@ -65,6 +90,7 @@ from app.storage import (
     project_dir,
     save_comfyui_config,
     save_generation_task,
+    save_panel_guidance,
     save_llm_config,
     save_page_composition,
     save_project,
@@ -72,6 +98,9 @@ from app.storage import (
     save_storyboard_refinement,
     save_workflow_template,
     set_panel_selected_candidate,
+    delete_control_asset,
+    delete_reference_asset,
+    get_reference_asset,
     update_lora_asset,
     update_workflow_template,
 )
@@ -101,6 +130,46 @@ def health() -> dict[str, str]:
         "app": settings.app_name,
         "version": settings.version,
     }
+
+
+def require_project_panel(project: Project, panel_id: str) -> None:
+    if not any(any(panel.id == panel_id for panel in page.panels) for page in project.pages):
+        raise HTTPException(status_code=404, detail="分镜格不存在。")
+
+
+def replace_panel_guidance_control(project_id: str, old_asset: ControlAsset, replacement: ControlAsset) -> None:
+    if old_asset.panel_id is None:
+        return
+    guidance = get_panel_guidance(project_id, old_asset.panel_id)
+    if guidance is None or old_asset.id not in guidance.control_asset_ids:
+        return
+    next_ids = []
+    for asset_id in guidance.control_asset_ids:
+        next_id = replacement.id if asset_id == old_asset.id else asset_id
+        if next_id not in next_ids:
+            next_ids.append(next_id)
+    guidance.control_asset_ids = next_ids
+    guidance.control_enabled = False
+    save_panel_guidance(project_id, guidance)
+
+
+def remove_deleted_asset_from_guidance(
+    project_id: str,
+    reference_asset_id: Optional[str] = None,
+    control_asset_id: Optional[str] = None,
+) -> None:
+    for guidance in list_panel_guidance(project_id):
+        changed = False
+        if reference_asset_id and reference_asset_id in guidance.reference_asset_ids:
+            guidance.reference_asset_ids = [asset_id for asset_id in guidance.reference_asset_ids if asset_id != reference_asset_id]
+            changed = True
+        if control_asset_id and control_asset_id in guidance.control_asset_ids:
+            guidance.control_asset_ids = [asset_id for asset_id in guidance.control_asset_ids if asset_id != control_asset_id]
+            if not guidance.control_asset_ids:
+                guidance.control_enabled = False
+            changed = True
+        if changed:
+            save_panel_guidance(project_id, guidance)
 
 
 @app.get("/llm/config", response_model=Optional[LLMConfig])
@@ -357,6 +426,157 @@ def update_project_asset_bindings(project_id: str, bindings: ProjectLoraBindings
     return save_project(project)
 
 
+@app.get("/projects/{project_id}/reference-assets", response_model=list[ReferenceAsset])
+def read_reference_assets(project_id: str) -> list[ReferenceAsset]:
+    if get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="项目不存在。")
+    return list_reference_assets(project_id)
+
+
+@app.post("/projects/{project_id}/reference-assets", response_model=ReferenceAsset)
+def create_project_reference_asset(project_id: str, payload: ReferenceAssetCreate) -> ReferenceAsset:
+    if get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="项目不存在。")
+    try:
+        return create_reference_asset(project_id, payload)
+    except ProjectAssetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/projects/{project_id}/reference-assets/{asset_id}", response_model=ReferenceAsset)
+def update_project_reference_asset(project_id: str, asset_id: str, payload: ReferenceAssetUpdate) -> ReferenceAsset:
+    if get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="项目不存在。")
+    try:
+        asset = update_reference_asset(project_id, asset_id, payload)
+    except ProjectAssetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if asset is None:
+        raise HTTPException(status_code=404, detail="参考图不存在。")
+    return asset
+
+
+@app.delete("/projects/{project_id}/reference-assets/{asset_id}", status_code=204)
+def delete_project_reference_asset(project_id: str, asset_id: str) -> None:
+    if not delete_reference_asset(project_id, asset_id):
+        raise HTTPException(status_code=404, detail="参考图不存在。")
+    remove_deleted_asset_from_guidance(project_id, reference_asset_id=asset_id)
+
+
+@app.post("/projects/{project_id}/reference-assets/from-candidate", response_model=ReferenceAsset)
+def create_project_reference_asset_from_candidate(
+    project_id: str,
+    payload: ReferenceAssetFromCandidateRequest,
+) -> ReferenceAsset:
+    if get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="项目不存在。")
+    try:
+        return create_reference_asset_from_candidate(project_id, payload)
+    except ProjectAssetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/projects/{project_id}/control-assets", response_model=list[ControlAsset])
+def read_control_assets(project_id: str, panel_id: Optional[str] = None) -> list[ControlAsset]:
+    if get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="项目不存在。")
+    return list_control_assets(project_id, panel_id)
+
+
+@app.post("/projects/{project_id}/control-assets", response_model=ControlAsset)
+def create_project_control_asset(project_id: str, payload: ControlAssetCreate) -> ControlAsset:
+    project = get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="项目不存在。")
+    if payload.panel_id is not None:
+        require_project_panel(project, payload.panel_id)
+    try:
+        return create_control_asset(project_id, payload)
+    except ProjectAssetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/projects/{project_id}/control-assets/{asset_id}/accept", response_model=ControlAsset)
+def accept_project_control_asset(project_id: str, asset_id: str) -> ControlAsset:
+    asset = get_control_asset(project_id, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="控制图不存在。")
+    return accept_control_asset(asset)
+
+
+@app.post("/projects/{project_id}/control-assets/{asset_id}/reject", response_model=ControlAsset)
+def reject_project_control_asset(project_id: str, asset_id: str) -> ControlAsset:
+    asset = get_control_asset(project_id, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="控制图不存在。")
+    return reject_control_asset(asset)
+
+
+@app.post("/projects/{project_id}/control-assets/{asset_id}/replace", response_model=ControlAsset)
+def replace_project_control_asset(
+    project_id: str,
+    asset_id: str,
+    payload: ControlAssetReplaceRequest,
+) -> ControlAsset:
+    asset = get_control_asset(project_id, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="控制图不存在。")
+    try:
+        replacement = replace_control_asset(project_id, asset, payload)
+        replace_panel_guidance_control(project_id, asset, replacement)
+        return replacement
+    except ProjectAssetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/projects/{project_id}/control-assets/{asset_id}", status_code=204)
+def delete_project_control_asset(project_id: str, asset_id: str) -> None:
+    if not delete_control_asset(project_id, asset_id):
+        raise HTTPException(status_code=404, detail="控制图不存在。")
+    remove_deleted_asset_from_guidance(project_id, control_asset_id=asset_id)
+
+
+@app.post(
+    "/projects/{project_id}/pages/{page_id}/panels/{panel_id}/control-assets/generate",
+    response_model=ControlAsset,
+)
+def generate_project_control_asset(
+    project_id: str,
+    page_id: str,
+    panel_id: str,
+    payload: ControlAssetGenerateRequest,
+) -> ControlAsset:
+    project = get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="项目不存在。")
+    if not any(page.id == page_id and any(panel.id == panel_id for panel in page.panels) for page in project.pages):
+        raise HTTPException(status_code=404, detail="分镜格不存在。")
+    try:
+        return generate_control_asset(project_id, panel_id, payload)
+    except ProjectAssetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/projects/{project_id}/panels/{panel_id}/guidance", response_model=PanelGuidance)
+def read_panel_guidance(project_id: str, panel_id: str) -> PanelGuidance:
+    project = get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="项目不存在。")
+    require_project_panel(project, panel_id)
+    return get_panel_guidance(project_id, panel_id) or PanelGuidance(panel_id=panel_id)
+
+
+@app.put("/projects/{project_id}/panels/{panel_id}/guidance", response_model=PanelGuidance)
+def write_panel_guidance(project_id: str, panel_id: str, guidance: PanelGuidance) -> PanelGuidance:
+    project = get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="项目不存在。")
+    require_project_panel(project, panel_id)
+    if guidance.panel_id != panel_id:
+        guidance.panel_id = panel_id
+    return save_panel_guidance(project_id, guidance)
+
+
 @app.get("/projects/{project_id}/pages/{page_id}/composition", response_model=PageCompositionState)
 def read_page_composition(project_id: str, page_id: str) -> PageCompositionState:
     project = get_project(project_id)
@@ -386,12 +606,12 @@ def write_page_composition(project_id: str, page_id: str, state: PageComposition
 
 
 @app.get("/projects/{project_id}/pages/{page_id}/export.png")
-def export_project_page_png(project_id: str, page_id: str) -> FileResponse:
+def export_project_page_png(project_id: str, page_id: str, include_text: bool = False) -> FileResponse:
     project = get_project(project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="项目不存在。")
     try:
-        output_path = export_page_png(project, page_id)
+        output_path = export_page_png(project, page_id, include_text=include_text)
     except PageExportError as exc:
         status_code = 404 if str(exc) == "页面不存在。" else 400
         raise HTTPException(status_code=status_code, detail=str(exc)) from exc
@@ -401,12 +621,12 @@ def export_project_page_png(project_id: str, page_id: str) -> FileResponse:
 
 
 @app.get("/projects/{project_id}/exports/pages.zip")
-def export_project_pages_png_zip(project_id: str) -> FileResponse:
+def export_project_pages_png_zip(project_id: str, include_text: bool = False) -> FileResponse:
     project = get_project(project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="项目不存在。")
     try:
-        output_path = export_project_pages_zip(project)
+        output_path = export_project_pages_zip(project, include_text=include_text)
     except PageExportError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return FileResponse(output_path, media_type="application/zip", filename="pages.zip")
@@ -428,7 +648,8 @@ def create_panel_generation_task(
     comfy_config = get_comfyui_config()
     if comfy_config is None or not comfy_config.reachable:
         raise HTTPException(status_code=400, detail="请先配置并检查可用的 ComfyUI。")
-    workflow = select_txt2img_workflow(request.workflow_id)
+    guidance = get_panel_guidance(project_id, panel_id)
+    workflow = select_txt2img_workflow(request.workflow_id or (guidance.workflow_template_id if guidance else None))
     try:
         return generate_panel_candidates(project, page_id, panel_id, request, workflow, comfy_config)
     except PanelGenerationError as exc:
@@ -576,7 +797,14 @@ def run_planner(request: PlanningRequest, config: LLMConfig) -> Project:
 
 
 def validate_workflow_template(template: WorkflowTemplate) -> WorkflowTemplate:
-    template.missing_fields = missing_workflow_fields(template.kind, template.mappings)
+    config = get_comfyui_config()
+    node_capabilities = config.node_capabilities if config else None
+    template.missing_fields = missing_workflow_fields(
+        template.kind,
+        template.mappings,
+        template.capabilities,
+        node_capabilities,
+    )
     template.is_usable = len(template.missing_fields) == 0
     return template
 

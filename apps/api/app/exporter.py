@@ -15,19 +15,19 @@ class PageExportError(RuntimeError):
     pass
 
 
-def export_page_png(project: Project, page_id: str) -> Path:
+def export_page_png(project: Project, page_id: str, include_text: bool = False) -> Path:
     page = get_page(project, page_id)
     if page is None:
         raise PageExportError("页面不存在。")
     state = composition_for_page(project, page)
-    png_bytes = render_page_png(project, page, state)
+    png_bytes = render_page_png(project, page, state, include_text=include_text)
     output_path = page_png_path(project.id, page.index)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(png_bytes)
     return output_path
 
 
-def export_project_pages_zip(project: Project) -> Path:
+def export_project_pages_zip(project: Project, include_text: bool = False) -> Path:
     pages = sorted(project.pages, key=lambda item: item.index)
     states = [(page, composition_for_page(project, page)) for page in pages]
     for page, state in states:
@@ -38,12 +38,12 @@ def export_project_pages_zip(project: Project) -> Path:
     temp_path = export_dir / "pages.zip.tmp"
     with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for page, state in states:
-            archive.writestr(page_filename(page.index), render_page_png(project, page, state))
+            archive.writestr(page_filename(page.index), render_page_png(project, page, state, include_text=include_text))
     os.replace(temp_path, target_path)
     return target_path
 
 
-def render_page_png(project: Project, page: Page, state: PageCompositionState) -> bytes:
+def render_page_png(project: Project, page: Page, state: PageCompositionState, include_text: bool = False) -> bytes:
     validate_export_requirements(project, page, state)
     image = Image.new("RGBA", (state.page_width, state.page_height), "#f7f7f2")
     draw = ImageDraw.Draw(image)
@@ -58,13 +58,14 @@ def render_page_png(project: Project, page: Page, state: PageCompositionState) -
             raise PageExportError(f"页面 {page.index} 的槽位引用了不存在的分镜格。")
         candidate = selected_candidate_for_panel(project, page, panel)
         candidate_path = candidate_asset_path(project.id, candidate)
-        with Image.open(candidate_path) as candidate_image:
+        with open_candidate_image(candidate, candidate_path) as candidate_image:
             pasted = fit_image(candidate_image.convert("RGBA"), box, slot.crop_mode)
             image.alpha_composite(pasted, (box[0], box[1]))
         draw.rectangle(box, outline="#111111", width=5)
 
-    for text_object in sorted(state.text_objects, key=lambda item: item.z_index):
-        draw_text_object(draw, text_object, state)
+    if include_text:
+        for text_object in sorted(state.text_objects, key=lambda item: item.z_index):
+            draw_text_object(draw, text_object, state)
 
     output = io.BytesIO()
     image.convert("RGB").save(output, format="PNG")
@@ -112,6 +113,21 @@ def candidate_asset_path(project_id: str, candidate: PanelCandidate) -> Path:
     if not file_path.is_file():
         raise PageExportError(f"候选图图片不存在：{candidate.image_path}")
     return file_path
+
+
+def open_candidate_image(candidate: PanelCandidate, candidate_path: Path) -> Image.Image:
+    if candidate_path.suffix.lower() == ".svg":
+        image = Image.new("RGB", (candidate.prompt_snapshot.width, candidate.prompt_snapshot.height), "#f2f5f0")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle(
+            [32, 32, max(33, image.width - 32), max(33, image.height - 32)],
+            fill="#ffffff",
+            outline="#9bb7aa",
+            width=max(4, image.width // 180),
+        )
+        draw.text((64, 72), f"seed {candidate.seed}", fill="#203730", font=load_font(28))
+        return image
+    return Image.open(candidate_path)
 
 
 def page_png_path(project_id: str, page_index: int) -> Path:

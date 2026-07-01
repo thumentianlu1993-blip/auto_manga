@@ -58,6 +58,40 @@ def attach_png_candidate(project_payload: dict, page_index: int = 0, panel_index
     return candidate
 
 
+def attach_svg_candidate(project_payload: dict, page_index: int = 0, panel_index: int = 0, size: tuple[int, int] = (320, 180)) -> PanelCandidate:
+    project = get_project(project_payload["id"]) or Project.model_validate(project_payload)
+    page = project.pages[page_index]
+    panel = page.panels[panel_index]
+    output_dir = panel_candidates_dir(project.id, panel.id)
+    image_path = output_dir / f"{panel.id}.svg"
+    image_path.write_text(
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size[0]}" height="{size[1]}"><rect width="100%" height="100%" fill="#f2f5f0"/></svg>',
+        encoding="utf-8",
+    )
+    candidate = PanelCandidate(
+        project_id=project.id,
+        page_id=page.id,
+        panel_id=panel.id,
+        image_path=str(image_path.relative_to(output_dir.parents[2])),
+        seed=2000 + page.index + panel.index,
+        prompt_snapshot={
+            "visual_brief": panel.visual_brief,
+            "positive_prompt": "masterpiece",
+            "negative_prompt": "lowres",
+            "model_preset_id": "noobai-xl",
+            "width": size[0],
+            "height": size[1],
+            "seed": 2000 + page.index + panel.index,
+        },
+        workflow_id="workflow_export_svg",
+        comfy_prompt_id="prompt_export_svg",
+    )
+    save_panel_candidate(candidate)
+    panel.selected_candidate_id = candidate.id
+    save_project(project)
+    return candidate
+
+
 def attach_all_page_candidates(project_payload: dict) -> Project:
     project = Project.model_validate(project_payload)
     for page in project.pages:
@@ -148,6 +182,82 @@ def test_exports_default_composition_when_not_saved(tmp_path, monkeypatch) -> No
 
     assert response.status_code == 200
     assert Image.open(BytesIO(response.content)).size == (1200, 1800)
+
+
+def test_export_handles_mock_svg_candidates(tmp_path, monkeypatch) -> None:
+    client = make_client(tmp_path, monkeypatch)
+    project = create_project(client)
+    attach_svg_candidate(project, panel_index=0)
+    attach_svg_candidate(project, panel_index=1)
+    project = client.get(f"/projects/{project['id']}").json()
+    page = project["pages"][0]
+
+    response = client.get(f"/projects/{project['id']}/pages/{page['id']}/export.png")
+
+    assert response.status_code == 200
+    assert Image.open(BytesIO(response.content)).size == (1200, 1800)
+
+
+def test_export_defaults_to_without_text_layer(tmp_path, monkeypatch) -> None:
+    client = make_client(tmp_path, monkeypatch)
+    project = create_project(client)
+    attach_png_candidate(project, panel_index=0, size=(320, 180))
+    attach_png_candidate(project, panel_index=1, size=(160, 320))
+    project = client.get(f"/projects/{project['id']}").json()
+    page = project["pages"][0]
+    state = client.get(f"/projects/{project['id']}/pages/{page['id']}/composition").json()
+    state["text_objects"] = [
+        {
+            "kind": "dialogue",
+            "text": "默认不嵌字",
+            "writing_mode": "vertical",
+            "x": 0.45,
+            "y": 0.10,
+            "width": 0.12,
+            "height": 0.14,
+            "font_size": 32,
+            "z_index": 20,
+            "style_preset": "dialogue",
+        }
+    ]
+    assert client.put(f"/projects/{project['id']}/pages/{page['id']}/composition", json=state).status_code == 200
+
+    response = client.get(f"/projects/{project['id']}/pages/{page['id']}/export.png")
+
+    assert response.status_code == 200
+    exported = Image.open(BytesIO(response.content)).convert("RGB")
+    assert exported.getpixel((612, 306)) == (111, 177, 201)
+
+
+def test_export_draws_text_layer_when_explicitly_enabled(tmp_path, monkeypatch) -> None:
+    client = make_client(tmp_path, monkeypatch)
+    project = create_project(client)
+    attach_png_candidate(project, panel_index=0, size=(320, 180))
+    attach_png_candidate(project, panel_index=1, size=(160, 320))
+    project = client.get(f"/projects/{project['id']}").json()
+    page = project["pages"][0]
+    state = client.get(f"/projects/{project['id']}/pages/{page['id']}/composition").json()
+    state["text_objects"] = [
+        {
+            "kind": "dialogue",
+            "text": "显式嵌字",
+            "writing_mode": "vertical",
+            "x": 0.45,
+            "y": 0.10,
+            "width": 0.12,
+            "height": 0.14,
+            "font_size": 32,
+            "z_index": 20,
+            "style_preset": "dialogue",
+        }
+    ]
+    assert client.put(f"/projects/{project['id']}/pages/{page['id']}/composition", json=state).status_code == 200
+
+    response = client.get(f"/projects/{project['id']}/pages/{page['id']}/export.png?include_text=true")
+
+    assert response.status_code == 200
+    exported = Image.open(BytesIO(response.content)).convert("RGB")
+    assert exported.getpixel((612, 306)) == (255, 255, 255)
 
 
 def test_export_rejects_missing_selected_candidate(tmp_path, monkeypatch) -> None:

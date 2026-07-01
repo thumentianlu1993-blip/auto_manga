@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import {
   requestJson,
+  type ControlAsset,
   type LoraAsset,
   type PageCompositionState,
   type PanelCandidate,
+  type PanelGuidance,
   type Project,
   type StoryboardRefinement,
   type WorkflowTemplate
@@ -85,9 +87,12 @@ describe("Story planning workspace", () => {
   let workflows: WorkflowTemplate[];
   let candidates: PanelCandidate[];
   let compositions: Record<string, PageCompositionState>;
+  let guidanceMap: Record<string, PanelGuidance>;
+  let controlAssets: ControlAsset[];
   let refinements: StoryboardRefinement[];
   let currentProject: Project;
   let lastInpaintPayload: Record<string, unknown> | null;
+  let lastControlAssetPayload: Record<string, unknown> | null;
   let exportZipShouldFail: boolean;
 
   beforeEach(() => {
@@ -95,9 +100,12 @@ describe("Story planning workspace", () => {
     workflows = [];
     candidates = [];
     compositions = {};
+    guidanceMap = {};
+    controlAssets = [];
     refinements = [];
     currentProject = structuredClone(project);
     lastInpaintPayload = null;
+    lastControlAssetPayload = null;
     exportZipShouldFail = false;
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
@@ -218,6 +226,67 @@ describe("Story planning workspace", () => {
         currentProject = { ...currentProject, asset_bindings: JSON.parse(init?.body as string) };
         return jsonResponse(currentProject);
       }
+      const guidanceMatch = url.match(/\/projects\/project_1\/panels\/([^/]+)\/guidance$/);
+      if (guidanceMatch && method === "GET") {
+        const panelId = guidanceMatch[1];
+        guidanceMap[panelId] = guidanceMap[panelId] ?? defaultGuidance(panelId);
+        return jsonResponse(guidanceMap[panelId]);
+      }
+      if (guidanceMatch && method === "PUT") {
+        const panelId = guidanceMatch[1];
+        guidanceMap[panelId] = JSON.parse(init?.body as string);
+        return jsonResponse({ ...guidanceMap[panelId], panel_id: panelId, updated_at: "2026-06-09T00:01:00Z" });
+      }
+      if (url.match(/\/projects\/project_1\/control-assets(\?.*)?$/) && method === "GET") {
+        const parsed = new URL(url);
+        const panelId = parsed.searchParams.get("panel_id");
+        return jsonResponse(panelId ? controlAssets.filter((control) => control.panel_id === panelId) : controlAssets);
+      }
+      const controlGenerateMatch = url.match(/\/projects\/project_1\/pages\/([^/]+)\/panels\/([^/]+)\/control-assets\/generate$/);
+      if (controlGenerateMatch && method === "POST") {
+        const panelId = controlGenerateMatch[2];
+        const body = JSON.parse(init?.body as string);
+        lastControlAssetPayload = body;
+        const control: ControlAsset = {
+          id: "control_generated_1",
+          project_id: project.id,
+          panel_id: panelId,
+          kind: body.kind,
+          source: body.source_candidate_id ? "candidate_extract" : "auto_layout",
+          image_path: `controls/${panelId}/control_generated_1.png`,
+          source_image_path: null,
+          source_candidate_id: body.source_candidate_id ?? null,
+          default_strength: 0.65,
+          processor_settings: body.processor_settings ?? {},
+          status: "draft",
+          created_at: "2026-06-09T00:00:00Z",
+          updated_at: "2026-06-09T00:00:00Z"
+        };
+        controlAssets = [control, ...controlAssets];
+        return jsonResponse(control);
+      }
+      const controlAcceptMatch = url.match(/\/projects\/project_1\/control-assets\/([^/]+)\/accept$/);
+      if (controlAcceptMatch && method === "POST") {
+        const controlId = controlAcceptMatch[1];
+        const accepted = controlAssets.find((control) => control.id === controlId);
+        if (!accepted) {
+          return jsonResponse({ detail: "控制图不存在。" }, 404);
+        }
+        const nextControl = { ...accepted, status: "accepted" as const, updated_at: "2026-06-09T00:02:00Z" };
+        controlAssets = controlAssets.map((control) => (control.id === controlId ? nextControl : control));
+        return jsonResponse(nextControl);
+      }
+      const controlRejectMatch = url.match(/\/projects\/project_1\/control-assets\/([^/]+)\/reject$/);
+      if (controlRejectMatch && method === "POST") {
+        const controlId = controlRejectMatch[1];
+        const rejected = controlAssets.find((control) => control.id === controlId);
+        if (!rejected) {
+          return jsonResponse({ detail: "控制图不存在。" }, 404);
+        }
+        const nextControl = { ...rejected, status: "rejected" as const, updated_at: "2026-06-09T00:02:00Z" };
+        controlAssets = controlAssets.map((control) => (control.id === controlId ? nextControl : control));
+        return jsonResponse(nextControl);
+      }
       if (url.endsWith(`/projects/${project.id}/storyboard-refinements`) && method === "GET") {
         return jsonResponse(refinements);
       }
@@ -284,10 +353,10 @@ describe("Story planning workspace", () => {
         compositions[pageId] = JSON.parse(init?.body as string);
         return jsonResponse({ ...compositions[pageId], updated_at: "2026-06-09T00:01:00Z" });
       }
-      if (url.match(/\/projects\/project_1\/pages\/[^/]+\/export\.png$/) && method === "GET") {
+      if (url.match(/\/projects\/project_1\/pages\/[^/]+\/export\.png(\?.*)?$/) && method === "GET") {
         return blobResponse("png", "image/png");
       }
-      if (url.endsWith(`/projects/${project.id}/exports/pages.zip`) && method === "GET") {
+      if (url.match(/\/projects\/project_1\/exports\/pages\.zip(\?.*)?$/) && method === "GET") {
         if (exportZipShouldFail) {
           return jsonResponse({ detail: "第 2 页第 1 格没有选中候选图。" }, 400);
         }
@@ -511,6 +580,39 @@ describe("Story planning workspace", () => {
     expect(screen.getByRole("button", { name: "已选择" })).toBeDisabled();
   });
 
+  it("reviews reference and control guidance before generating a panel", async () => {
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "漫画脚本工作台" });
+    fireEvent.change(screen.getByLabelText("原始输入"), {
+      target: { value: "少女们在雨天准备一场重要比赛" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "生成漫画脚本" }));
+    await screen.findByDisplayValue("雨天训练 漫画草案");
+
+    expect(screen.getAllByText("参考图与控制图")).toHaveLength(15);
+    expect(screen.getAllByRole("button", { name: "生成 layout 控制图" })).toHaveLength(15);
+    expect(screen.getAllByRole("button", { name: "从候选图提取 edge" })[0]).toBeDisabled();
+    const controlToggles = screen.getAllByLabelText("使用控制图");
+    expect(controlToggles[0]).toBeChecked();
+    await waitFor(() => expect(controlToggles[0]).toBeEnabled());
+
+    fireEvent.click(screen.getAllByRole("button", { name: "生成 layout 控制图" })[0]);
+
+    await screen.findByText("控制图 draft");
+    await waitFor(() => expect(guidanceMap.panel_1_1.control_enabled).toBe(false));
+    expect(screen.getAllByLabelText("使用控制图")[0]).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "接受控制图" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "拒绝控制图" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "接受控制图" }));
+
+    await waitFor(() => expect(controlAssets[0].status).toBe("accepted"));
+    expect(guidanceMap.panel_1_1.control_asset_ids).toEqual(["control_generated_1"]);
+    expect(guidanceMap.panel_1_1.control_enabled).toBe(true);
+    expect(screen.getAllByLabelText("使用控制图")[0]).toBeChecked();
+  });
+
   it("reviews, edits, saves, and accepts storyboard refinement candidates", async () => {
     render(<App />);
 
@@ -587,6 +689,16 @@ describe("Story planning workspace", () => {
       width: 832,
       height: 1216
     });
+
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "从候选图提取 edge" })[0]).toBeEnabled());
+    fireEvent.click(screen.getAllByRole("button", { name: "从候选图提取 edge" })[0]);
+
+    await waitFor(() =>
+      expect(lastControlAssetPayload).toMatchObject({
+        kind: "lineart",
+        source_candidate_id: "candidate_2"
+      })
+    );
   });
 
   it("edits and saves page composition with a vertical dialogue object", async () => {
@@ -639,6 +751,26 @@ describe("Story planning workspace", () => {
     expect(URL.createObjectURL).toHaveBeenCalled();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:uma-export");
     expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled();
+  });
+
+  it("keeps text layer disabled by default when exporting page images", async () => {
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "漫画脚本工作台" });
+    fireEvent.change(screen.getByLabelText("原始输入"), {
+      target: { value: "少女们在雨天准备一场重要比赛" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "生成漫画脚本" }));
+    await screen.findByDisplayValue("雨天训练 漫画草案");
+
+    const textLayerToggle = screen.getByLabelText("导出文字层");
+    expect(textLayerToggle).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "导出当前页 PNG" }));
+
+    await waitFor(() => expect(screen.getByText("当前页 PNG 已导出")).toBeInTheDocument());
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining("/projects/project_1/pages/page_1/export.png?include_text=false")
+    );
   });
 
   it("shows export failures from the backend", async () => {
@@ -723,6 +855,22 @@ function defaultComposition(sourceProject: Project, pageId: string): PageComposi
       }
     ],
     text_objects: [],
+    updated_at: "2026-06-09T00:00:00Z"
+  };
+}
+
+function defaultGuidance(panelId: string): PanelGuidance {
+  return {
+    panel_id: panelId,
+    reference_asset_ids: [],
+    control_asset_ids: [],
+    workflow_template_id: null,
+    generation_mode: "txt2img",
+    weights: {},
+    control_enabled: true,
+    prompt_override: null,
+    negative_prompt_override: null,
+    notes: "",
     updated_at: "2026-06-09T00:00:00Z"
   };
 }

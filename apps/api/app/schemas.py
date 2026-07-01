@@ -16,7 +16,13 @@ def new_id(prefix: str) -> str:
 InputType = Literal["idea", "novel"]
 LoraScope = Literal["character", "style"]
 LoraStatus = Literal["ready", "missing"]
-WorkflowKind = Literal["txt2img", "inpaint"]
+ReferenceScope = Literal["character", "costume", "scene", "style"]
+ReferenceSource = Literal["uploaded", "generated", "candidate", "extracted"]
+ControlKind = Literal["layout", "scribble", "canny", "lineart", "depth", "openpose", "mask"]
+ControlSource = Literal["auto_layout", "uploaded", "scene_master", "candidate_extract", "manual_edit"]
+ControlStatus = Literal["draft", "accepted", "rejected"]
+GenerationMode = Literal["txt2img", "img2img", "inpaint"]
+WorkflowKind = Literal["txt2img", "img2img", "inpaint"]
 PageTemplateId = Literal["single", "two-vertical", "three-top-wide", "four-grid", "five-mixed", "six-grid"]
 CompositionTextKind = Literal["dialogue", "thought", "narration", "sfx"]
 CompositionWritingMode = Literal["horizontal", "vertical"]
@@ -57,11 +63,19 @@ class ComfyUIConfig(BaseModel):
     last_checked_at: Optional[str] = None
     device_summary: Optional[str] = None
     error_message: Optional[str] = None
+    node_capabilities: Optional["NodeCapabilities"] = None
 
     @field_validator("base_url")
     @classmethod
     def strip_base_url(cls, value: str) -> str:
         return value.strip().rstrip("/")
+
+
+class NodeCapabilities(BaseModel):
+    load_image: bool = False
+    ip_adapter: bool = False
+    controlnet: bool = False
+    available_node_types: list[str] = Field(default_factory=list)
 
 
 class ModelPreset(BaseModel):
@@ -142,6 +156,7 @@ class WorkflowTemplate(BaseModel):
     kind: WorkflowKind
     workflow_json: dict[str, Any]
     mappings: list[WorkflowMapping] = Field(default_factory=list)
+    capabilities: list[str] = Field(default_factory=list)
     is_usable: bool = False
     missing_fields: list[str] = Field(default_factory=list)
     created_at: str = Field(default_factory=now_iso)
@@ -153,6 +168,7 @@ class WorkflowTemplateCreate(BaseModel):
     kind: WorkflowKind
     workflow_json: dict[str, Any]
     mappings: list[WorkflowMapping] = Field(default_factory=list)
+    capabilities: list[str] = Field(default_factory=list)
 
 
 class WorkflowTemplateUpdate(BaseModel):
@@ -160,6 +176,125 @@ class WorkflowTemplateUpdate(BaseModel):
     kind: Optional[WorkflowKind] = None
     workflow_json: Optional[dict[str, Any]] = None
     mappings: Optional[list[WorkflowMapping]] = None
+    capabilities: Optional[list[str]] = None
+
+
+class ReferenceAsset(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("ref"))
+    project_id: str
+    scope: ReferenceScope
+    source: ReferenceSource
+    image_path: str
+    thumbnail_path: Optional[str] = None
+    label: str = ""
+    tags: list[str] = Field(default_factory=list)
+    notes: str = ""
+    character_id: Optional[str] = None
+    scene_key: Optional[str] = None
+    source_candidate_id: Optional[str] = None
+    locked: bool = False
+    created_at: str = Field(default_factory=now_iso)
+    updated_at: str = Field(default_factory=now_iso)
+
+
+class ReferenceAssetCreate(BaseModel):
+    scope: ReferenceScope
+    source: ReferenceSource
+    image_path: str = Field(..., min_length=1)
+    label: str = ""
+    tags: list[str] = Field(default_factory=list)
+    notes: str = ""
+    character_id: Optional[str] = None
+    scene_key: Optional[str] = None
+    locked: bool = False
+
+
+class ReferenceAssetUpdate(BaseModel):
+    scope: Optional[ReferenceScope] = None
+    image_path: Optional[str] = None
+    label: Optional[str] = None
+    tags: Optional[list[str]] = None
+    notes: Optional[str] = None
+    character_id: Optional[str] = None
+    scene_key: Optional[str] = None
+    locked: Optional[bool] = None
+
+
+class ReferenceAssetFromCandidateRequest(BaseModel):
+    candidate_id: str
+    scope: ReferenceScope
+    label: str = ""
+    tags: list[str] = Field(default_factory=list)
+    notes: str = ""
+    character_id: Optional[str] = None
+    scene_key: Optional[str] = None
+    locked: bool = False
+
+
+class ControlAsset(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("control"))
+    project_id: str
+    panel_id: Optional[str] = None
+    kind: ControlKind
+    source: ControlSource
+    image_path: str
+    source_image_path: Optional[str] = None
+    source_candidate_id: Optional[str] = None
+    default_strength: float = Field(default=0.65, ge=0.0, le=2.0)
+    processor_settings: dict[str, Any] = Field(default_factory=dict)
+    status: ControlStatus = "draft"
+    created_at: str = Field(default_factory=now_iso)
+    updated_at: str = Field(default_factory=now_iso)
+
+
+class ControlAssetCreate(BaseModel):
+    panel_id: Optional[str] = None
+    kind: ControlKind
+    source: ControlSource
+    image_path: str = Field(..., min_length=1)
+    source_image_path: Optional[str] = None
+    source_candidate_id: Optional[str] = None
+    default_strength: float = Field(default=0.65, ge=0.0, le=2.0)
+    processor_settings: dict[str, Any] = Field(default_factory=dict)
+
+
+class ControlAssetReplaceRequest(BaseModel):
+    image_path: str = Field(..., min_length=1)
+    source: ControlSource = "manual_edit"
+
+
+class ControlAssetGenerateRequest(BaseModel):
+    kind: ControlKind
+    width: int = Field(default=832, ge=256, le=2048)
+    height: int = Field(default=1216, ge=256, le=2048)
+    source_candidate_id: Optional[str] = None
+    processor_settings: dict[str, Any] = Field(default_factory=dict)
+
+
+class PanelGuidance(BaseModel):
+    panel_id: str = ""
+    reference_asset_ids: list[str] = Field(default_factory=list)
+    control_asset_ids: list[str] = Field(default_factory=list)
+    workflow_template_id: Optional[str] = None
+    generation_mode: GenerationMode = "txt2img"
+    weights: dict[str, float] = Field(default_factory=dict)
+    control_enabled: bool = True
+    prompt_override: Optional[str] = None
+    negative_prompt_override: Optional[str] = None
+    notes: str = ""
+    updated_at: str = Field(default_factory=now_iso)
+
+
+class GuidanceSnapshot(BaseModel):
+    workflow_template_id: Optional[str] = None
+    generation_mode: GenerationMode = "txt2img"
+    reference_assets: list[ReferenceAsset] = Field(default_factory=list)
+    control_assets: list[ControlAsset] = Field(default_factory=list)
+    weights: dict[str, float] = Field(default_factory=dict)
+    control_enabled: bool = True
+    prompt_override: Optional[str] = None
+    negative_prompt_override: Optional[str] = None
+    created_at: str = Field(default_factory=now_iso)
 
 
 class Panel(BaseModel):
@@ -170,6 +305,7 @@ class Panel(BaseModel):
     visual_brief: str
     dialogue_draft: str = ""
     selected_candidate_id: Optional[str] = None
+    guidance: Optional[PanelGuidance] = None
 
 
 class Page(BaseModel):
@@ -349,6 +485,7 @@ class PanelCandidate(BaseModel):
     mask_path: Optional[str] = None
     mask_metadata: Optional[MaskMetadata] = None
     inpaint_instruction: Optional[str] = None
+    guidance_snapshot: Optional[GuidanceSnapshot] = None
     created_at: str = Field(default_factory=now_iso)
 
 
@@ -387,5 +524,6 @@ class GenerationTask(BaseModel):
     candidate_ids: list[str] = Field(default_factory=list)
     comfy_prompt_ids: list[str] = Field(default_factory=list)
     error_message: Optional[str] = None
+    guidance_snapshot: Optional[GuidanceSnapshot] = None
     created_at: str = Field(default_factory=now_iso)
     updated_at: str = Field(default_factory=now_iso)

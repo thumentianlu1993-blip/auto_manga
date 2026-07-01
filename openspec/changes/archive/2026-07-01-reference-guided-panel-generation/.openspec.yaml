@@ -1,0 +1,13 @@
+schema: spec-driven
+created: 2026-06-30
+profile: feature
+phase: reviewed
+journal:
+  - event: plan-reviewed
+    date: "2026-06-30T17:18:04+08:00"
+    session: 1
+    mode: full
+    rounds: 1
+    issues_resolved: 4
+    artifacts_modified: [proposal.md, design.md, specs/asset-workflow-management/spec.md, specs/panel-generation/spec.md, tasks.md]
+    note: "Resolved scope, ComfyUI node capability, control-map consistency, and test coverage gaps."
