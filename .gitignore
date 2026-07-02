@@ -15,6 +15,7 @@ coverage/
 projects/*
 !projects/.gitkeep
 !projects/README.md
+samples/
 
 # Environment and local overrides
 .env

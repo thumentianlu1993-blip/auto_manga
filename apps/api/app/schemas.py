@@ -30,6 +30,58 @@ CompositionCropMode = Literal["cover", "contain"]
 StoryboardRefinementScope = Literal["page", "panel"]
 StoryboardRefinementStatus = Literal["draft", "accepted", "abandoned"]
 StoryboardSuggestionKind = Literal["can_keep", "can_split", "visual_risk", "dialogue_density", "pacing", "simplification"]
+MangaStyleStrategy = Literal["color_illustration", "monochrome_manga"]
+PageRole = Literal["unspecified", "setup", "escalation", "payoff", "transition"]
+PanelRole = Literal[
+    "unspecified",
+    "establish_location",
+    "advance_action",
+    "reaction",
+    "object_focus",
+    "silent_pause",
+    "transition",
+    "suspense",
+    "emotion",
+    "dialogue",
+    "relationship",
+    "payoff",
+]
+CameraType = Literal["wide", "medium", "close_up", "back_view", "object_close_up", "empty_shot", "low_angle", "high_angle"]
+PanelComplexity = Literal["simple", "standard", "detail"]
+
+STYLE_STRATEGIES = {"color_illustration", "monochrome_manga"}
+PAGE_ROLES = {"unspecified", "setup", "escalation", "payoff", "transition"}
+PANEL_ROLES = {
+    "unspecified",
+    "establish_location",
+    "advance_action",
+    "reaction",
+    "object_focus",
+    "silent_pause",
+    "transition",
+    "suspense",
+    "emotion",
+    "dialogue",
+    "relationship",
+    "payoff",
+}
+CAMERA_TYPES = {"wide", "medium", "close_up", "back_view", "object_close_up", "empty_shot", "low_angle", "high_angle"}
+COMPLEXITY_LEVELS = {"simple", "standard", "detail"}
+
+
+def normalize_choice(value: Any, allowed: set[str], default: str) -> str:
+    candidate = str(value or "").strip()
+    return candidate if candidate in allowed else default
+
+
+def normalize_string_list(value: Any) -> list[str]:
+    if isinstance(value, list):
+        items = value
+    elif isinstance(value, str):
+        items = value.replace("，", "\n").replace(",", "\n").splitlines()
+    else:
+        items = []
+    return [str(item).strip() for item in items if str(item).strip()]
 
 
 class LLMConfig(BaseModel):
@@ -306,6 +358,42 @@ class Panel(BaseModel):
     dialogue_draft: str = ""
     selected_candidate_id: Optional[str] = None
     guidance: Optional[PanelGuidance] = None
+    panel_role: PanelRole = "unspecified"
+    visual_focus: str = ""
+    must_show: list[str] = Field(default_factory=list)
+    avoid_show: list[str] = Field(default_factory=list)
+    camera: CameraType = "medium"
+    complexity: PanelComplexity = "standard"
+    pacing: str = ""
+    style_notes: str = ""
+    manga_style_strategy: Optional[MangaStyleStrategy] = None
+
+    @field_validator("panel_role", mode="before")
+    @classmethod
+    def normalize_panel_role(cls, value: Any) -> str:
+        return normalize_choice(value, PANEL_ROLES, "unspecified")
+
+    @field_validator("camera", mode="before")
+    @classmethod
+    def normalize_camera(cls, value: Any) -> str:
+        return normalize_choice(value, CAMERA_TYPES, "medium")
+
+    @field_validator("complexity", mode="before")
+    @classmethod
+    def normalize_complexity(cls, value: Any) -> str:
+        return normalize_choice(value, COMPLEXITY_LEVELS, "standard")
+
+    @field_validator("manga_style_strategy", mode="before")
+    @classmethod
+    def normalize_panel_style(cls, value: Any) -> Optional[str]:
+        if value is None or value == "":
+            return None
+        return normalize_choice(value, STYLE_STRATEGIES, "color_illustration")
+
+    @field_validator("must_show", "avoid_show", mode="before")
+    @classmethod
+    def normalize_panel_lists(cls, value: Any) -> list[str]:
+        return normalize_string_list(value)
 
 
 class Page(BaseModel):
@@ -313,6 +401,16 @@ class Page(BaseModel):
     index: int = Field(..., ge=1)
     summary: str
     panels: list[Panel] = Field(default_factory=list, min_length=1)
+    page_role: PageRole = "unspecified"
+    emotional_state: str = ""
+    key_event: str = ""
+    page_turn_hook: str = ""
+    style_notes: str = ""
+
+    @field_validator("page_role", mode="before")
+    @classmethod
+    def normalize_page_role(cls, value: Any) -> str:
+        return normalize_choice(value, PAGE_ROLES, "unspecified")
 
 
 class Project(BaseModel):
@@ -321,12 +419,18 @@ class Project(BaseModel):
     summary: str
     source_input_type: InputType
     source_text: str
+    manga_style_strategy: MangaStyleStrategy = "color_illustration"
     characters: list[Character] = Field(default_factory=list)
     pages: list[Page] = Field(..., min_length=15, max_length=30)
     asset_bindings: ProjectLoraBindings = Field(default_factory=ProjectLoraBindings)
     active_snapshot_id: Optional[str] = None
     created_at: str = Field(default_factory=now_iso)
     updated_at: str = Field(default_factory=now_iso)
+
+    @field_validator("manga_style_strategy", mode="before")
+    @classmethod
+    def normalize_project_style(cls, value: Any) -> str:
+        return normalize_choice(value, STYLE_STRATEGIES, "color_illustration")
 
 
 class ProjectSummary(BaseModel):
@@ -458,6 +562,38 @@ class PromptSnapshot(BaseModel):
     width: int
     height: int
     seed: int
+    panel_role: PanelRole = "unspecified"
+    visual_focus: str = ""
+    must_show: list[str] = Field(default_factory=list)
+    avoid_show: list[str] = Field(default_factory=list)
+    camera: CameraType = "medium"
+    complexity: PanelComplexity = "standard"
+    manga_style_strategy: MangaStyleStrategy = "color_illustration"
+
+    @field_validator("panel_role", mode="before")
+    @classmethod
+    def normalize_snapshot_panel_role(cls, value: Any) -> str:
+        return normalize_choice(value, PANEL_ROLES, "unspecified")
+
+    @field_validator("camera", mode="before")
+    @classmethod
+    def normalize_snapshot_camera(cls, value: Any) -> str:
+        return normalize_choice(value, CAMERA_TYPES, "medium")
+
+    @field_validator("complexity", mode="before")
+    @classmethod
+    def normalize_snapshot_complexity(cls, value: Any) -> str:
+        return normalize_choice(value, COMPLEXITY_LEVELS, "standard")
+
+    @field_validator("manga_style_strategy", mode="before")
+    @classmethod
+    def normalize_snapshot_style(cls, value: Any) -> str:
+        return normalize_choice(value, STYLE_STRATEGIES, "color_illustration")
+
+    @field_validator("must_show", "avoid_show", mode="before")
+    @classmethod
+    def normalize_snapshot_lists(cls, value: Any) -> list[str]:
+        return normalize_string_list(value)
 
 
 class MaskMetadata(BaseModel):

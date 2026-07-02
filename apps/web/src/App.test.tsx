@@ -19,6 +19,7 @@ const project: Project = {
   summary: "两个角色在雨天准备重要比赛。",
   source_input_type: "idea",
   source_text: "少女们在雨天准备一场重要比赛",
+  manga_style_strategy: "color_illustration",
   characters: [
     {
       id: "char_1",
@@ -32,6 +33,11 @@ const project: Project = {
     id: `page_${index + 1}`,
     index: index + 1,
     summary: `第 ${index + 1} 页剧情`,
+    page_role: index === 0 ? "setup" : "transition",
+    emotional_state: index === 0 ? "轻松期待" : "",
+    key_event: index === 0 ? "林夏来到训练场门口" : "",
+    page_turn_hook: index === 0 ? "雨声里传来脚步" : "",
+    style_notes: index === 0 ? "彩色插画，背景简洁" : "",
     panels: [
       {
         id: `panel_${index + 1}_1`,
@@ -39,7 +45,16 @@ const project: Project = {
         beat: "开场节拍",
         characters: ["char_1"],
         visual_brief: "日漫风格中景，角色站在雨中的训练场。",
-        dialogue_draft: "林夏：开始吧。"
+        dialogue_draft: "林夏：开始吧。",
+        panel_role: "establish_location",
+        visual_focus: "雨中的训练场门口",
+        must_show: ["林夏", "训练场门口", "雨"],
+        avoid_show: ["复杂人群", "夸张装饰"],
+        camera: "medium",
+        complexity: "standard",
+        pacing: "dialogue",
+        style_notes: "主体清晰",
+        manga_style_strategy: null
       }
     ]
   })),
@@ -382,7 +397,14 @@ describe("Story planning workspace", () => {
               lora_bindings: [],
               width: 832,
               height: 1216,
-              seed: 123
+              seed: 123,
+              panel_role: "establish_location",
+              visual_focus: "雨中的训练场门口",
+              must_show: ["林夏", "训练场门口", "雨"],
+              avoid_show: ["复杂人群", "夸张装饰"],
+              camera: "medium",
+              complexity: "standard",
+              manga_style_strategy: "color_illustration"
             },
             workflow_id: "workflow_1",
             comfy_prompt_id: "mock_prompt",
@@ -577,7 +599,43 @@ describe("Story planning workspace", () => {
 
     await screen.findByText("任务 succeeded · 1 成功 · 0 失败");
     expect(screen.getByText("seed 123")).toBeInTheDocument();
+    expect(screen.getByText("格级作用 establish_location · 复杂度 standard")).toBeInTheDocument();
+    expect(screen.getByText("视觉焦点：雨中的训练场门口")).toBeInTheDocument();
+    expect(screen.getByText("必须出现：林夏、训练场门口、雨")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "已选择" })).toBeDisabled();
+  });
+
+  it("edits sample-guided project, page, and panel metadata", async () => {
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "漫画脚本工作台" });
+    fireEvent.change(screen.getByLabelText("原始输入"), {
+      target: { value: "少女们在雨天准备一场重要比赛" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "生成漫画脚本" }));
+    await screen.findByDisplayValue("雨天训练 漫画草案");
+
+    expect(screen.getByLabelText("漫画风格策略")).toHaveDisplayValue("彩色插画");
+    expect(screen.getAllByLabelText("页面功能")[0]).toHaveDisplayValue("setup");
+    expect(screen.getAllByLabelText("情绪状态")[0]).toHaveDisplayValue("轻松期待");
+    expect(screen.getAllByLabelText("关键事件")[0]).toHaveDisplayValue("林夏来到训练场门口");
+    expect(screen.getAllByLabelText("页尾钩子")[0]).toHaveDisplayValue("雨声里传来脚步");
+    expect(screen.getAllByLabelText("页面风格备注")[0]).toHaveDisplayValue("彩色插画，背景简洁");
+    expect(screen.getAllByLabelText("格级作用")[0]).toHaveDisplayValue("establish_location");
+    expect(screen.getAllByLabelText("视觉焦点")[0]).toHaveDisplayValue("雨中的训练场门口");
+    expect(screen.getAllByLabelText("必须出现")[0]).toHaveDisplayValue("林夏\n训练场门口\n雨");
+    expect(screen.getAllByLabelText("避免出现")[0]).toHaveDisplayValue("复杂人群\n夸张装饰");
+    expect(screen.getAllByLabelText("镜头")[0]).toHaveDisplayValue("medium");
+    expect(screen.getAllByLabelText("复杂度")[0]).toHaveDisplayValue("standard");
+    expect(screen.getAllByLabelText("分镜格风格覆盖")[0]).toHaveDisplayValue("跟随项目");
+
+    fireEvent.change(screen.getAllByLabelText("必须出现")[0], { target: { value: "林夏\n门口雨伞" } });
+    fireEvent.change(screen.getAllByLabelText("复杂度")[0], { target: { value: "simple" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存编辑" }));
+
+    await waitFor(() => expect(screen.getByText("编辑已保存")).toBeInTheDocument());
+    expect(currentProject.pages[0].panels[0].must_show).toEqual(["林夏", "门口雨伞"]);
+    expect(currentProject.pages[0].panels[0].complexity).toBe("simple");
   });
 
   it("reviews reference and control guidance before generating a panel", async () => {
@@ -628,17 +686,26 @@ describe("Story planning workspace", () => {
     await screen.findByText("单格分镜细化");
     expect(screen.getByText(/可细拆/)).toBeInTheDocument();
     expect(screen.getByText(/画面简化/)).toBeInTheDocument();
+    expect(screen.getAllByLabelText("格级作用")[0]).toHaveDisplayValue("advance_action");
+    expect(screen.getAllByLabelText("视觉焦点")[0]).toHaveDisplayValue("训练场入口");
+    expect(screen.getAllByLabelText("必须出现")[0]).toHaveDisplayValue("林夏\n训练场入口");
+    expect(screen.getAllByLabelText("避免出现")[0]).toHaveDisplayValue("复杂背景");
+    expect(screen.getAllByLabelText("镜头")[0]).toHaveDisplayValue("medium");
+    expect(screen.getAllByLabelText("复杂度")[0]).toHaveDisplayValue("simple");
 
     fireEvent.change(screen.getAllByLabelText("节拍")[0], { target: { value: "人工调整后的动作起点" } });
+    fireEvent.change(screen.getAllByLabelText("视觉焦点")[0], { target: { value: "门口水洼" } });
     fireEvent.click(screen.getByRole("button", { name: "保存候选" }));
 
     await waitFor(() => expect(screen.getByText("细化候选已保存")).toBeInTheDocument());
     expect(refinements[0].candidate_panels[0].beat).toBe("人工调整后的动作起点");
+    expect(refinements[0].candidate_panels[0].visual_focus).toBe("门口水洼");
 
     fireEvent.click(screen.getByRole("button", { name: "接受细化" }));
 
     await waitFor(() => expect(screen.getByText("分镜细化已接受")).toBeInTheDocument());
     expect(currentProject.pages[0].panels[0].beat).toBe("人工调整后的动作起点");
+    expect(currentProject.pages[0].panels[0].visual_focus).toBe("门口水洼");
     expect(screen.getByDisplayValue("人工调整后的动作起点")).toBeInTheDocument();
   });
 
@@ -891,7 +958,16 @@ function makeRefinement(pageId: string, panelId: string | null): StoryboardRefin
         beat: "拆细后的动作起点",
         characters: ["char_1"],
         visual_brief: "训练场门口，角色抬头看向雨。",
-        dialogue_draft: ""
+        dialogue_draft: "",
+        panel_role: "advance_action",
+        visual_focus: "训练场入口",
+        must_show: ["林夏", "训练场入口"],
+        avoid_show: ["复杂背景"],
+        camera: "medium",
+        complexity: "simple",
+        pacing: "silent_pause",
+        style_notes: "压缩背景",
+        manga_style_strategy: null
       },
       {
         id: "refined_panel_2",
@@ -899,7 +975,16 @@ function makeRefinement(pageId: string, panelId: string | null): StoryboardRefin
         beat: "角色说出对白。",
         characters: ["char_1"],
         visual_brief: "角色半身，表情坚定。",
-        dialogue_draft: "林夏：开始吧。"
+        dialogue_draft: "林夏：开始吧。",
+        panel_role: "reaction",
+        visual_focus: "林夏的表情",
+        must_show: ["林夏表情"],
+        avoid_show: ["多人同框"],
+        camera: "close_up",
+        complexity: "simple",
+        pacing: "dialogue",
+        style_notes: "",
+        manga_style_strategy: null
       }
     ],
     suggestions: [

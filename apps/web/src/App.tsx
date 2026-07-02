@@ -11,10 +11,15 @@ import {
   type LLMConfig,
   type LoraAsset,
   type LoraScope,
+  type MangaStyleStrategy,
   type ModelPreset,
   type Panel,
   type PanelCandidate,
   type PanelGuidance,
+  type PageRole,
+  type PanelComplexity,
+  type PanelRole,
+  type CameraType,
   type Page,
   type PageCompositionState,
   type PageTemplateId,
@@ -96,6 +101,51 @@ const templateLabels: Record<PageTemplateId, string> = {
   "five-mixed": "5 格混排",
   "six-grid": "6 格网格"
 };
+
+const mangaStyleLabels: Record<MangaStyleStrategy, string> = {
+  color_illustration: "彩色插画",
+  monochrome_manga: "黑白漫画"
+};
+
+const pageRoleOptions: Array<{ value: PageRole; label: string }> = [
+  { value: "unspecified", label: "unspecified" },
+  { value: "setup", label: "setup" },
+  { value: "escalation", label: "escalation" },
+  { value: "payoff", label: "payoff" },
+  { value: "transition", label: "transition" }
+];
+
+const panelRoleOptions: Array<{ value: PanelRole; label: string }> = [
+  { value: "unspecified", label: "unspecified" },
+  { value: "establish_location", label: "establish_location" },
+  { value: "advance_action", label: "advance_action" },
+  { value: "reaction", label: "reaction" },
+  { value: "object_focus", label: "object_focus" },
+  { value: "silent_pause", label: "silent_pause" },
+  { value: "transition", label: "transition" },
+  { value: "suspense", label: "suspense" },
+  { value: "emotion", label: "emotion" },
+  { value: "dialogue", label: "dialogue" },
+  { value: "relationship", label: "relationship" },
+  { value: "payoff", label: "payoff" }
+];
+
+const cameraOptions: Array<{ value: CameraType; label: string }> = [
+  { value: "wide", label: "wide" },
+  { value: "medium", label: "medium" },
+  { value: "close_up", label: "close_up" },
+  { value: "back_view", label: "back_view" },
+  { value: "object_close_up", label: "object_close_up" },
+  { value: "empty_shot", label: "empty_shot" },
+  { value: "low_angle", label: "low_angle" },
+  { value: "high_angle", label: "high_angle" }
+];
+
+const complexityOptions: Array<{ value: PanelComplexity; label: string }> = [
+  { value: "simple", label: "simple" },
+  { value: "standard", label: "standard" },
+  { value: "detail", label: "detail" }
+];
 
 export function App() {
   const [config, setConfig] = useState<LLMConfig>(emptyConfig);
@@ -577,12 +627,12 @@ export function App() {
     });
   }
 
-  function updatePage(pageId: string, summary: string) {
+  function updatePage(pageId: string, patch: Partial<Page>) {
     if (!activeProject) {
       return;
     }
     updateProject({
-      pages: activeProject.pages.map((page) => (page.id === pageId ? { ...page, summary } : page))
+      pages: activeProject.pages.map((page) => (page.id === pageId ? { ...page, ...patch } : page))
     });
   }
 
@@ -1004,6 +1054,19 @@ export function App() {
                     rows={4}
                   />
                 </label>
+                <label>
+                  漫画风格策略
+                  <select
+                    value={activeProject.manga_style_strategy}
+                    onChange={(event) => updateProject({ manga_style_strategy: event.target.value as MangaStyleStrategy })}
+                  >
+                    {Object.entries(mangaStyleLabels).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
                 <section className="subsection" aria-labelledby="characters-title">
                   <h4 id="characters-title">角色</h4>
@@ -1055,7 +1118,36 @@ export function App() {
                         </summary>
                         <label>
                           页面剧情
-                          <textarea value={page.summary} onChange={(event) => updatePage(page.id, event.target.value)} rows={3} />
+                          <textarea value={page.summary} onChange={(event) => updatePage(page.id, { summary: event.target.value })} rows={3} />
+                        </label>
+                        <label>
+                          页面功能
+                          <select
+                            value={page.page_role}
+                            onChange={(event) => updatePage(page.id, { page_role: event.target.value as PageRole })}
+                          >
+                            {pageRoleOptions.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          情绪状态
+                          <input value={page.emotional_state} onChange={(event) => updatePage(page.id, { emotional_state: event.target.value })} />
+                        </label>
+                        <label>
+                          关键事件
+                          <input value={page.key_event} onChange={(event) => updatePage(page.id, { key_event: event.target.value })} />
+                        </label>
+                        <label>
+                          页尾钩子
+                          <input value={page.page_turn_hook} onChange={(event) => updatePage(page.id, { page_turn_hook: event.target.value })} />
+                        </label>
+                        <label>
+                          页面风格备注
+                          <input value={page.style_notes} onChange={(event) => updatePage(page.id, { style_notes: event.target.value })} />
                         </label>
                         {page.panels.map((panel) => (
                           <div className="panel-editor" key={panel.id}>
@@ -1082,6 +1174,86 @@ export function App() {
                                 onChange={(event) => updatePanel(page.id, panel.id, { dialogue_draft: event.target.value })}
                                 rows={2}
                               />
+                            </label>
+                            <label>
+                              格级作用
+                              <select
+                                value={panel.panel_role}
+                                onChange={(event) => updatePanel(page.id, panel.id, { panel_role: event.target.value as PanelRole })}
+                              >
+                                {panelRoleOptions.map((option) => (
+                                  <option key={option.value} value={option.value}>
+                                    {option.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label>
+                              视觉焦点
+                              <input
+                                value={panel.visual_focus}
+                                onChange={(event) => updatePanel(page.id, panel.id, { visual_focus: event.target.value })}
+                              />
+                            </label>
+                            <label>
+                              必须出现
+                              <textarea
+                                value={listToLines(panel.must_show)}
+                                onChange={(event) => updatePanel(page.id, panel.id, { must_show: linesToList(event.target.value) })}
+                                rows={3}
+                              />
+                            </label>
+                            <label>
+                              避免出现
+                              <textarea
+                                value={listToLines(panel.avoid_show)}
+                                onChange={(event) => updatePanel(page.id, panel.id, { avoid_show: linesToList(event.target.value) })}
+                                rows={3}
+                              />
+                            </label>
+                            <label>
+                              镜头
+                              <select
+                                value={panel.camera}
+                                onChange={(event) => updatePanel(page.id, panel.id, { camera: event.target.value as CameraType })}
+                              >
+                                {cameraOptions.map((option) => (
+                                  <option key={option.value} value={option.value}>
+                                    {option.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label>
+                              复杂度
+                              <select
+                                value={panel.complexity}
+                                onChange={(event) => updatePanel(page.id, panel.id, { complexity: event.target.value as PanelComplexity })}
+                              >
+                                {complexityOptions.map((option) => (
+                                  <option key={option.value} value={option.value}>
+                                    {option.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label>
+                              分镜格风格覆盖
+                              <select
+                                value={panel.manga_style_strategy ?? ""}
+                                onChange={(event) =>
+                                  updatePanel(page.id, panel.id, {
+                                    manga_style_strategy: event.target.value ? (event.target.value as MangaStyleStrategy) : null
+                                  })
+                                }
+                              >
+                                <option value="">跟随项目</option>
+                                {Object.entries(mangaStyleLabels).map(([value, label]) => (
+                                  <option key={value} value={value}>
+                                    {label}
+                                  </option>
+                                ))}
+                              </select>
                             </label>
                             <div className="candidate-tools">
                               <label>
@@ -1492,6 +1664,65 @@ function RefinementReview({
                     rows={2}
                   />
                 </label>
+                <label>
+                  格级作用
+                  <select
+                    value={panel.panel_role}
+                    onChange={(event) => onChange(refinement.id, panel.id, { panel_role: event.target.value as PanelRole })}
+                  >
+                    {panelRoleOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  视觉焦点
+                  <input
+                    value={panel.visual_focus}
+                    onChange={(event) => onChange(refinement.id, panel.id, { visual_focus: event.target.value })}
+                  />
+                </label>
+                <label>
+                  必须出现
+                  <textarea
+                    value={listToLines(panel.must_show)}
+                    onChange={(event) => onChange(refinement.id, panel.id, { must_show: linesToList(event.target.value) })}
+                    rows={3}
+                  />
+                </label>
+                <label>
+                  避免出现
+                  <textarea
+                    value={listToLines(panel.avoid_show)}
+                    onChange={(event) => onChange(refinement.id, panel.id, { avoid_show: linesToList(event.target.value) })}
+                    rows={3}
+                  />
+                </label>
+                <label>
+                  镜头
+                  <select value={panel.camera} onChange={(event) => onChange(refinement.id, panel.id, { camera: event.target.value as CameraType })}>
+                    {cameraOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  复杂度
+                  <select
+                    value={panel.complexity}
+                    onChange={(event) => onChange(refinement.id, panel.id, { complexity: event.target.value as PanelComplexity })}
+                  >
+                    {complexityOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
             ))}
           </div>
@@ -1805,6 +2036,13 @@ function CandidateGrid({
               <div className="candidate-meta">
                 <strong>seed {candidate.seed}</strong>
                 <span>{candidate.prompt_snapshot.positive_prompt.slice(0, 96)}</span>
+                <span>
+                  格级作用 {candidate.prompt_snapshot.panel_role} · 复杂度 {candidate.prompt_snapshot.complexity}
+                </span>
+                {candidate.prompt_snapshot.visual_focus ? <span>视觉焦点：{candidate.prompt_snapshot.visual_focus}</span> : null}
+                {candidate.prompt_snapshot.must_show.length > 0 ? (
+                  <span>必须出现：{candidate.prompt_snapshot.must_show.join("、")}</span>
+                ) : null}
                 {candidate.guidance_snapshot ? (
                   <span>
                     参考 {candidate.guidance_snapshot.reference_assets.length} · 控制{" "}
@@ -1976,6 +2214,17 @@ function splitWords(value: string) {
     .split(",")
     .map((word) => word.trim())
     .filter(Boolean);
+}
+
+function linesToList(value: string) {
+  return value
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function listToLines(value: string[] | undefined) {
+  return (value ?? []).join("\n");
 }
 
 function downloadBlob(blob: Blob, filename: string) {
