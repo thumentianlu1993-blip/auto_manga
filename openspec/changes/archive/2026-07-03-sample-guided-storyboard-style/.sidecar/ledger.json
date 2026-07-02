@@ -1,0 +1,63 @@
+{
+  "schema_version": "1.0",
+  "entries": [
+    {
+      "source": "plan-eng-review",
+      "session": 1,
+      "round": 1,
+      "timestamp": "2026-07-02T17:35:52+08:00",
+      "last_updated": "2026-07-02T17:35:52+08:00",
+      "mode": "full",
+      "artifacts_modified": [
+        "design.md",
+        "specs/story-planning/spec.md",
+        "specs/panel-generation/spec.md",
+        "tasks.md"
+      ],
+      "rounds_total_for_session": 1,
+      "issues_resolved": 4,
+      "findings": [
+        {
+          "id": "F-001",
+          "severity": "warning",
+          "category": "architecture",
+          "summary": "样例指导资料的落点和样例图片依赖不够明确，容易把完整漫画素材引入实现或测试。",
+          "resolution": "在 design/tasks 中限定实现使用 apps/api/app/sample_guidance.py、抽取后的文本规则、few-shot 和小型文本 fixture，不提交完整样例漫画图片。",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        },
+        {
+          "id": "F-002",
+          "severity": "warning",
+          "category": "architecture",
+          "summary": "panel-generation 需要区分彩色插画与黑白漫画策略，但 proposal 未把项目级和分镜格级风格策略落到数据模型。",
+          "resolution": "新增项目漫画风格策略 requirement、分镜格可选覆盖字段、prompt 优先级和对应实现任务。",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        },
+        {
+          "id": "F-003",
+          "severity": "warning",
+          "category": "test",
+          "summary": "新增叙事元数据依赖 LLM 输出，但缺少 malformed JSON、缺字段、未知枚举值的兜底测试。",
+          "resolution": "补充 planner/refinement 容错测试任务，要求缺失或异常输出回退默认值且不覆盖现有草稿。",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        },
+        {
+          "id": "F-004",
+          "severity": "warning",
+          "category": "code-quality",
+          "summary": "后端 schema 增字段后缺少前端类型同步任务，容易造成编辑界面和 API 漂移。",
+          "resolution": "补充前端项目、页面、分镜、prompt 快照类型同步任务。",
+          "status": "resolved",
+          "round_found": 1,
+          "round_resolved": 1
+        }
+      ]
+    }
+  ]
+}

@@ -10,6 +10,7 @@ def compile_panel_prompt(project: Project, panel: Panel, seed: int, width: int, 
     preset_id = project.asset_bindings.model_preset_id or NOOBAI_XL_PRESET.id
     preset = get_model_preset(preset_id) or NOOBAI_XL_PRESET
     panel_characters = visible_panel_characters(project, panel)
+    manga_style_strategy = panel.manga_style_strategy or project.manga_style_strategy
 
     character_triggers: list[str] = []
     character_loras: list[LoraBinding] = []
@@ -27,16 +28,17 @@ def compile_panel_prompt(project: Project, panel: Panel, seed: int, width: int, 
 
     positive_parts = [
         preset.positive_prefix,
-        "single scene, one image, Japanese anime style, visual novel cg, finished illustration, no panel borders",
+        compile_style_prompt(manga_style_strategy),
         *character_triggers,
         *style_triggers,
         compile_visibility_prompt(panel_characters),
-        compile_visual_prompt(panel.visual_brief, {character.name for character in panel_characters}),
+        compile_metadata_prompt(panel, {character.name for character in panel_characters}),
+        compile_visual_prompt(panel.visual_brief, {character.name for character in panel_characters}, panel.avoid_show),
     ]
     positive_prompt = join_prompt_parts(positive_parts)
     lora_bindings = [*character_loras, *project.asset_bindings.style_loras]
 
-    negative_prompt = compile_negative_prompt(preset.negative_prompt, panel_characters)
+    negative_prompt = compile_negative_prompt(preset.negative_prompt, panel_characters, panel, manga_style_strategy)
 
     return PromptSnapshot(
         visual_brief=panel.visual_brief,
@@ -49,6 +51,13 @@ def compile_panel_prompt(project: Project, panel: Panel, seed: int, width: int, 
         width=width,
         height=height,
         seed=seed,
+        panel_role=panel.panel_role,
+        visual_focus=panel.visual_focus,
+        must_show=panel.must_show,
+        avoid_show=panel.avoid_show,
+        camera=panel.camera,
+        complexity=panel.complexity,
+        manga_style_strategy=manga_style_strategy,
     )
 
 
@@ -73,25 +82,35 @@ def visible_panel_characters(project: Project, panel: Panel):
     if len(panel_characters) <= 1:
         return panel_characters
 
-    prompt_text = f"{panel.beat}\n{panel.visual_brief}".lower()
-    matched = []
-    for character in panel_characters:
-        names = [character.name, *character.aliases]
-        if any(name and name.lower() in prompt_text for name in names):
-            matched.append(character)
-
-    focused = []
-    for character in matched:
-        names = [character.name, *character.aliases]
-        if any(name and f"突出{name}".lower() in prompt_text for name in names):
-            focused.append(character)
+    focus_text = "\n".join([panel.visual_focus, *panel.must_show]).lower()
+    focused = matching_characters(panel_characters, focus_text)
     if focused:
         return focused
+
+    prompt_text = f"{panel.beat}\n{panel.visual_brief}\n{panel.dialogue_draft}".lower()
+    matched = matching_characters(panel_characters, prompt_text)
+
+    emphasized = []
+    for character in panel_characters:
+        names = [character.name, *character.aliases]
+        if any(name and f"突出{name}".lower() in prompt_text for name in names):
+            emphasized.append(character)
+    if emphasized:
+        return emphasized
 
     group_cues = ["两人", "二人", "一起", "all characters", "both characters", "two characters"]
     if matched or not any(cue in prompt_text for cue in group_cues):
         return matched or panel_characters
     return panel_characters
+
+
+def matching_characters(panel_characters, text: str):
+    matched = []
+    for character in panel_characters:
+        names = [character.name, *character.aliases]
+        if any(name and name.lower() in text for name in names):
+            matched.append(character)
+    return matched
 
 
 def character_prompt_tags(name: str, aliases: list[str]) -> list[str]:
@@ -121,8 +140,51 @@ def compile_visibility_prompt(panel_characters) -> str:
     return "object focus, scenery, no face, no portrait, no horse ears, no horse tail"
 
 
-def compile_visual_prompt(visual_brief: str, visible_character_names: set[str]) -> str:
+def compile_style_prompt(strategy: str) -> str:
+    if strategy == "monochrome_manga":
+        return (
+            "single manga panel, monochrome manga, clean lineart, screen tone, white margin, "
+            "Japanese manga style, no panel borders, no speech bubble text"
+        )
+    return "single scene, one image, Japanese anime style, visual novel cg, finished illustration, no panel borders"
+
+
+def compile_metadata_prompt(panel: Panel, visible_character_names: Optional[set[str]] = None) -> str:
+    parts: list[str] = []
+    if panel.must_show:
+        parts.append("must show: " + ", ".join(panel.must_show))
+    if panel.visual_focus:
+        parts.append(f"visual focus: {panel.visual_focus}")
+    parts.append(camera_prompt(panel.camera))
+    if panel.complexity == "simple":
+        parts.append("simple background, focused composition, minimal props, one clear subject")
+    elif panel.complexity == "detail":
+        parts.append("detailed environment, clear background context")
+    if panel.panel_role == "object_focus":
+        parts.append("object focus")
+    if panel.panel_role == "silent_pause":
+        parts.append("quiet pause, no dialogue text")
+    translated = compile_visual_prompt("，".join([*panel.must_show, panel.visual_focus]), visible_character_names or set(), panel.avoid_show)
+    return join_prompt_parts([translated, *parts])
+
+
+def camera_prompt(camera: str) -> str:
+    camera_tags = {
+        "wide": "wide shot",
+        "medium": "medium shot",
+        "close_up": "close-up",
+        "back_view": "from behind, back view",
+        "object_close_up": "object close-up, close-up",
+        "empty_shot": "empty shot, scenery",
+        "low_angle": "low angle",
+        "high_angle": "high angle",
+    }
+    return camera_tags.get(camera, "medium shot")
+
+
+def compile_visual_prompt(visual_brief: str, visible_character_names: set[str], avoid_show: Optional[list[str]] = None) -> str:
     translated_tags: list[str] = []
+    avoid_text = " ".join(avoid_show or [])
     phrase_tags = [
         ("全景走廊", ["wide shot", "apartment hallway", "empty corridor", "one point perspective"]),
         ("走廊", ["apartment hallway", "indoor corridor"]),
@@ -163,6 +225,7 @@ def compile_visual_prompt(visual_brief: str, visible_character_names: set[str]) 
         ("玄关", ["apartment entrance", "genkan"]),
         ("鞋柜", ["shoe cabinet"]),
         ("装饰画", ["framed wall art"]),
+        ("花瓶", ["vase"]),
         ("镜头平视", ["eye level shot"]),
         ("构图居中", ["centered composition"]),
         ("训练员站在门前", ["solo", "1boy", "adult man", "trainer", "back view", "standing in front of closed apartment door"]),
@@ -223,6 +286,8 @@ def compile_visual_prompt(visual_brief: str, visible_character_names: set[str]) 
             continue
         if "突出奇宝" in visual_brief and ("训练员" in phrase or "从训练员" in phrase):
             continue
+        if phrase in avoid_text:
+            continue
         if phrase in visual_brief:
             translated_tags.extend(tags)
 
@@ -234,7 +299,7 @@ def compile_visual_prompt(visual_brief: str, visible_character_names: set[str]) 
     return ", ".join([*dedupe(translated_tags), normalized_brief])
 
 
-def compile_negative_prompt(base_negative_prompt: str, panel_characters) -> str:
+def compile_negative_prompt(base_negative_prompt: str, panel_characters, panel: Optional[Panel] = None, strategy: str = "color_illustration") -> str:
     negative_tags = [base_negative_prompt]
     character_names = {character.name for character in panel_characters}
     if not character_names:
@@ -243,6 +308,14 @@ def compile_negative_prompt(base_negative_prompt: str, panel_characters) -> str:
         negative_tags.append("1girl, girl, woman, female, horse ears, horse tail")
     if character_names == {"菱钻奇宝"}:
         negative_tags.append("1boy, boy, man, male")
+    if panel is not None:
+        negative_tags.extend(panel.avoid_show)
+        if panel.complexity == "simple":
+            negative_tags.append("full body, complex background, crowd, extra objects, clutter")
+        if panel.camera in {"close_up", "object_close_up"}:
+            negative_tags.append("full body, wide shot, multiple people")
+    if strategy == "monochrome_manga":
+        negative_tags.append("colorful, full color, painterly, thick paint, photorealistic, 3d")
     return join_prompt_parts(negative_tags)
 
 

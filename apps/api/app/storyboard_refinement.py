@@ -2,6 +2,7 @@ from typing import Any, Optional
 
 from app.composition import get_page
 from app.llm import ModelOutputError, OpenAICompatibleClient
+from app.sample_guidance import load_sample_guidance_pack
 from app.schemas import (
     LLMConfig,
     Page,
@@ -92,6 +93,7 @@ def run_refinement_llm(project: Project, page: Page, panel: Optional[Panel], con
 def build_refinement_prompt(project: Project, page: Page, panel: Optional[Panel]) -> str:
     pattern = choose_pattern(page, panel)
     target = "单个分镜格" if panel else "整页"
+    guidance = load_sample_guidance_pack()
     source_payload = {
         "project_title": project.title,
         "characters": [{"id": character.id, "name": character.name, "aliases": character.aliases} for character in project.characters],
@@ -110,9 +112,10 @@ def build_refinement_prompt(project: Project, page: Page, panel: Optional[Panel]
 - 可以增加无对白动作、物件、眼神、沉默反应格。
 - 画面描述优先简单，突出主体和必要背景。
 - 这些都是偏好，不是硬规则；如果一个复杂格更有漫画表现力，可以保留并给出 can_keep 建议。
+- 使用 guidance pack 的格级作用、镜头和复杂度预算：{guidance}
 
 必须返回 JSON object：
-- panels: array，每项包含 index, beat, characters(array，使用角色姓名), visual_brief, dialogue_draft
+- panels: array，每项包含 index, beat, characters(array，使用角色姓名), visual_brief, dialogue_draft, panel_role, visual_focus, must_show, avoid_show, camera, complexity, pacing, style_notes, manga_style_strategy
 - suggestions: array，每项包含 kind, message, panel_index(optional), alternative_summary(optional)
 - kind 只能是 can_keep, can_split, visual_risk, dialogue_density, pacing, simplification
 
@@ -160,6 +163,15 @@ def build_mock_refinement(project: Project, page: Page, panel: Optional[Panel]) 
                 "characters": character_names[:1],
                 "visual_brief": simplify_visual(source_panel.visual_brief, "主体动作"),
                 "dialogue_draft": "",
+                "panel_role": "advance_action",
+                "visual_focus": "主体动作",
+                "must_show": character_names[:1] or ["主体动作"],
+                "avoid_show": ["复杂背景", "额外角色"],
+                "camera": source_panel.camera if source_panel.camera != "unspecified" else "medium",
+                "complexity": "simple",
+                "pacing": "silent_pause",
+                "style_notes": "压缩背景，突出动作起点。",
+                "manga_style_strategy": source_panel.manga_style_strategy,
             }
         )
         if source_panel.dialogue_draft.strip():
@@ -170,6 +182,15 @@ def build_mock_refinement(project: Project, page: Page, panel: Optional[Panel]) 
                     "characters": character_names[:1],
                     "visual_brief": simplify_visual(source_panel.visual_brief, "角色半身表情"),
                     "dialogue_draft": first_dialogue_line(source_panel.dialogue_draft),
+                    "panel_role": "reaction",
+                    "visual_focus": "角色半身表情",
+                    "must_show": character_names[:1] or ["说话角色"],
+                    "avoid_show": ["多人抢画面", "复杂背景"],
+                    "camera": "close_up",
+                    "complexity": "simple",
+                    "pacing": "dialogue",
+                    "style_notes": "对白格只保留说话人与表情。",
+                    "manga_style_strategy": source_panel.manga_style_strategy,
                 }
             )
         raw_panels.append(
@@ -179,12 +200,22 @@ def build_mock_refinement(project: Project, page: Page, panel: Optional[Panel]) 
                 "characters": character_names[-1:] if len(character_names) > 1 else character_names[:1],
                 "visual_brief": "简单背景中的无对白反应格，突出眼神、小动作或安静物件。",
                 "dialogue_draft": "",
+                "panel_role": "reaction",
+                "visual_focus": "安静反应",
+                "must_show": character_names[-1:] if len(character_names) > 1 else ["眼神或小动作"],
+                "avoid_show": ["复杂装饰", "多人同框"],
+                "camera": "close_up",
+                "complexity": "simple",
+                "pacing": "silent_pause",
+                "style_notes": "可以作为停顿格或反应格。",
+                "manga_style_strategy": source_panel.manga_style_strategy,
             }
         )
     return {
         "panels": raw_panels[:12],
         "suggestions": [
             {"kind": "can_split", "message": "可以拆成动作、对白和反应格，节奏更像漫画。", "panel_index": 1},
+            {"kind": "pacing", "message": "可以保留无对白停顿格，让情绪和动作之间有呼吸。"},
             {"kind": "simplification", "message": "画面描述已尽量减少非必要装饰，便于后续出图。"},
         ],
     }
@@ -198,10 +229,19 @@ def normalize_raw_panels(raw_panels: Any, project: Project, page: Page, panel: O
                 Panel(
                     index=1,
                     beat=fallback[0].beat if fallback else page.summary,
-                    characters=fallback[0].characters if fallback else [],
-                    visual_brief=fallback[0].visual_brief if fallback else "简单漫画分镜画面。",
-                    dialogue_draft=fallback[0].dialogue_draft if fallback else "",
-                )
+                characters=fallback[0].characters if fallback else [],
+                visual_brief=fallback[0].visual_brief if fallback else "简单漫画分镜画面。",
+                dialogue_draft=fallback[0].dialogue_draft if fallback else "",
+                panel_role=fallback[0].panel_role if fallback else "unspecified",
+                visual_focus=fallback[0].visual_focus if fallback else "",
+                must_show=fallback[0].must_show if fallback else [],
+                avoid_show=fallback[0].avoid_show if fallback else [],
+                camera=fallback[0].camera if fallback else "medium",
+                complexity=fallback[0].complexity if fallback else "standard",
+                pacing=fallback[0].pacing if fallback else "",
+                style_notes=fallback[0].style_notes if fallback else "",
+                manga_style_strategy=fallback[0].manga_style_strategy if fallback else None,
+            )
             ],
             panel_limit=12,
         )
@@ -224,6 +264,15 @@ def normalize_raw_panels(raw_panels: Any, project: Project, page: Page, panel: O
                 characters=character_ids,
                 visual_brief=str(raw.get("visual_brief") or "简单漫画分镜画面，主体明确。"),
                 dialogue_draft=str(raw.get("dialogue_draft") or ""),
+                panel_role=str(raw.get("panel_role") or "unspecified"),
+                visual_focus=str(raw.get("visual_focus") or ""),
+                must_show=raw.get("must_show", []),
+                avoid_show=raw.get("avoid_show", []),
+                camera=str(raw.get("camera") or "medium"),
+                complexity=str(raw.get("complexity") or "standard"),
+                pacing=str(raw.get("pacing") or ""),
+                style_notes=str(raw.get("style_notes") or ""),
+                manga_style_strategy=raw.get("manga_style_strategy") or None,
             )
         )
     return normalize_candidate_panel_models(candidate_panels, panel_limit=12)
@@ -241,6 +290,15 @@ def normalize_candidate_panel_models(candidate_panels: list[Panel], panel_limit:
                 visual_brief=panel.visual_brief,
                 dialogue_draft=panel.dialogue_draft,
                 selected_candidate_id=None,
+                panel_role=panel.panel_role,
+                visual_focus=panel.visual_focus,
+                must_show=panel.must_show,
+                avoid_show=panel.avoid_show,
+                camera=panel.camera,
+                complexity=panel.complexity,
+                pacing=panel.pacing,
+                style_notes=panel.style_notes,
+                manga_style_strategy=panel.manga_style_strategy,
             )
         )
     if not normalized:
@@ -339,6 +397,15 @@ def reindex_panels(panels: list[Panel]) -> list[Panel]:
             visual_brief=panel.visual_brief,
             dialogue_draft=panel.dialogue_draft,
             selected_candidate_id=panel.selected_candidate_id,
+            panel_role=panel.panel_role,
+            visual_focus=panel.visual_focus,
+            must_show=panel.must_show,
+            avoid_show=panel.avoid_show,
+            camera=panel.camera,
+            complexity=panel.complexity,
+            pacing=panel.pacing,
+            style_notes=panel.style_notes,
+            manga_style_strategy=panel.manga_style_strategy,
         )
         for index, panel in enumerate(panels, start=1)
     ]

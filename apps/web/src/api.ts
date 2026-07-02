@@ -1,6 +1,23 @@
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
 
 export type InputType = "idea" | "novel";
+export type MangaStyleStrategy = "color_illustration" | "monochrome_manga";
+export type PageRole = "unspecified" | "setup" | "escalation" | "payoff" | "transition";
+export type PanelRole =
+  | "unspecified"
+  | "establish_location"
+  | "advance_action"
+  | "reaction"
+  | "object_focus"
+  | "silent_pause"
+  | "transition"
+  | "suspense"
+  | "emotion"
+  | "dialogue"
+  | "relationship"
+  | "payoff";
+export type CameraType = "wide" | "medium" | "close_up" | "back_view" | "object_close_up" | "empty_shot" | "low_angle" | "high_angle";
+export type PanelComplexity = "simple" | "standard" | "detail";
 
 export type LLMConfig = {
   base_url: string;
@@ -155,6 +172,13 @@ export type PromptSnapshot = {
   width: number;
   height: number;
   seed: number;
+  panel_role: PanelRole;
+  visual_focus: string;
+  must_show: string[];
+  avoid_show: string[];
+  camera: CameraType;
+  complexity: PanelComplexity;
+  manga_style_strategy: MangaStyleStrategy;
 };
 
 export type PanelCandidate = {
@@ -259,12 +283,26 @@ export type Panel = {
   dialogue_draft: string;
   selected_candidate_id?: string | null;
   guidance?: PanelGuidance | null;
+  panel_role: PanelRole;
+  visual_focus: string;
+  must_show: string[];
+  avoid_show: string[];
+  camera: CameraType;
+  complexity: PanelComplexity;
+  pacing: string;
+  style_notes: string;
+  manga_style_strategy?: MangaStyleStrategy | null;
 };
 
 export type Page = {
   id: string;
   index: number;
   summary: string;
+  page_role: PageRole;
+  emotional_state: string;
+  key_event: string;
+  page_turn_hook: string;
+  style_notes: string;
   panels: Panel[];
 };
 
@@ -274,6 +312,7 @@ export type Project = {
   summary: string;
   source_input_type: InputType;
   source_text: string;
+  manga_style_strategy: MangaStyleStrategy;
   characters: Character[];
   pages: Page[];
   asset_bindings: ProjectLoraBindings;
